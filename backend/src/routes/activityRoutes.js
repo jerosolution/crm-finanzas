@@ -154,12 +154,21 @@ router.post('/reminders', async (req, res) => {
   }
 });
 
+function canAccessReminder(user, reminder) {
+  if (user.role === 'admin') return true;
+  const uid = String(user._id);
+  return String(reminder.assignedTo) === uid || String(reminder.createdBy) === uid;
+}
+
 // Marcar recordatorio como completado y guardarlo automáticamente en el historial del cliente
 router.patch('/reminders/:id/complete', async (req, res) => {
   try {
     const { completionNote, activityType } = req.body || {};
     const reminder = await Reminder.findById(req.params.id);
     if (!reminder) return res.status(404).json({ error: 'Recordatorio no encontrado' });
+    if (!canAccessReminder(req.user, reminder)) {
+      return res.status(403).json({ error: 'No tienes permiso para modificar este recordatorio' });
+    }
 
     reminder.status = 'completado';
     reminder.completedAt = new Date();
@@ -190,6 +199,9 @@ router.patch('/reminders/:id/snooze', async (req, res) => {
     const { dueAt, days = 1 } = req.body || {};
     const reminder = await Reminder.findById(req.params.id);
     if (!reminder) return res.status(404).json({ error: 'Recordatorio no encontrado' });
+    if (!canAccessReminder(req.user, reminder)) {
+      return res.status(403).json({ error: 'No tienes permiso para posponer este recordatorio' });
+    }
 
     if (dueAt) {
       reminder.dueAt = new Date(dueAt);
@@ -208,7 +220,12 @@ router.patch('/reminders/:id/snooze', async (req, res) => {
 // Eliminar recordatorio
 router.delete('/reminders/:id', async (req, res) => {
   try {
-    await Reminder.findByIdAndDelete(req.params.id);
+    const reminder = await Reminder.findById(req.params.id);
+    if (!reminder) return res.status(404).json({ error: 'Recordatorio no encontrado' });
+    if (!canAccessReminder(req.user, reminder)) {
+      return res.status(403).json({ error: 'No tienes permiso para eliminar este recordatorio' });
+    }
+    await reminder.deleteOne();
     res.json({ ok: true });
   } catch {
     res.status(500).json({ error: 'No se pudo eliminar el recordatorio' });

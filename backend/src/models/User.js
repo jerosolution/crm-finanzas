@@ -12,6 +12,7 @@ const userSchema = new mongoose.Schema(
       required: true,
     },
     active: { type: Boolean, default: true },
+    tokenVersion: { type: Number, default: 0 },
   },
   { timestamps: true }
 );

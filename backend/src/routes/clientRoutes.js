@@ -1,4 +1,5 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import { Client } from '../models/Client.js';
 import { Sale } from '../models/Sale.js';
 import { Payment } from '../models/Payment.js';
@@ -124,20 +125,19 @@ router.post('/', async (req, res) => {
 // Editar datos comerciales del cliente
 router.patch('/:id', async (req, res) => {
   try {
-    const allowed = [
-      'name',
-      'taxId',
-      'contactName',
-      'email',
-      'phone',
-      'address',
-      'city',
-      'category',
-      'assignedSeller',
-    ];
+    const stringFields = ['name', 'taxId', 'contactName', 'email', 'phone', 'address', 'city', 'category'];
     const update = {};
-    for (const key of allowed) {
-      if (req.body[key] !== undefined) update[key] = req.body[key];
+    for (const key of stringFields) {
+      if (req.body[key] !== undefined && typeof req.body[key] !== 'object') {
+        update[key] = key === 'email' ? String(req.body[key]).trim().toLowerCase() : String(req.body[key]).trim();
+      }
+    }
+    if (req.body.assignedSeller !== undefined) {
+      if (req.body.assignedSeller === null || req.body.assignedSeller === '') {
+        update.assignedSeller = null;
+      } else if (mongoose.Types.ObjectId.isValid(String(req.body.assignedSeller))) {
+        update.assignedSeller = String(req.body.assignedSeller);
+      }
     }
 
     const client = await Client.findByIdAndUpdate(req.params.id, update, { new: true })

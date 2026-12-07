@@ -5,8 +5,8 @@ import { useAuth } from '../context/AuthContext';
 export function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
-  const [email, setEmail] = useState('admin@empresa.com');
-  const [password, setPassword] = useState('admin123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -16,21 +16,6 @@ export function LoginPage() {
     setLoading(true);
     try {
       await login(email, password);
-      navigate('/');
-    } catch (err: any) {
-      setError(err.message || 'No se pudo iniciar sesión');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const quickLogin = async (demoEmail: string, demoPass: string) => {
-    setEmail(demoEmail);
-    setPassword(demoPass);
-    setError('');
-    setLoading(true);
-    try {
-      await login(demoEmail, demoPass);
       navigate('/');
     } catch (err: any) {
       setError(err.message || 'No se pudo iniciar sesión');
@@ -54,7 +39,7 @@ export function LoginPage() {
 
         <h1 style={{ margin: '0 0 4px', fontSize: 19, fontWeight: 700 }}>Iniciar sesión</h1>
         <p style={{ margin: '0 0 18px', fontSize: 13, color: 'var(--ink-secondary)' }}>
-          Ingresa con tu usuario asignado para acceder a tu puesto.
+          Ingresa con tu correo y contraseña asignados por la empresa.
         </p>
 
         {error && (
@@ -69,6 +54,8 @@ export function LoginPage() {
             <input
               type="email"
               className="input"
+              autoComplete="username"
+              placeholder="usuario@empresa.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
@@ -80,6 +67,8 @@ export function LoginPage() {
             <input
               type="password"
               className="input"
+              autoComplete="current-password"
+              placeholder="••••••••"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
@@ -95,38 +84,6 @@ export function LoginPage() {
             {loading ? 'Ingresando...' : 'Entrar al sistema'}
           </button>
         </form>
-
-        <div className="demo-accounts">
-          <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 600 }}>
-            Acceso rápido por puesto (datos de prueba):
-          </div>
-          <div className="demo-grid">
-            <button
-              type="button"
-              className="demo-btn"
-              onClick={() => quickLogin('admin@empresa.com', 'admin123')}
-              disabled={loading}
-            >
-              Gerencia
-            </button>
-            <button
-              type="button"
-              className="demo-btn"
-              onClick={() => quickLogin('finanzas@empresa.com', 'finanzas123')}
-              disabled={loading}
-            >
-              Finanzas
-            </button>
-            <button
-              type="button"
-              className="demo-btn"
-              onClick={() => quickLogin('ventas@empresa.com', 'ventas123')}
-              disabled={loading}
-            >
-              Vendedor
-            </button>
-          </div>
-        </div>
       </div>
     </div>
   );
