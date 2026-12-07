@@ -118,6 +118,7 @@ router.post('/', async (req, res) => {
       author: req.user._id,
       authorName: req.user.name,
       authorRole: req.user.role,
+      department: 'ventas',
       type: 'venta',
       summary:
         status === 'pendiente_aprobacion'
@@ -151,6 +152,7 @@ router.patch('/:id/approve', requireRole('admin', 'finanzas'), async (req, res) 
       author: req.user._id,
       authorName: req.user.name,
       authorRole: req.user.role,
+      department: 'finanzas',
       type: 'credito',
       summary: `Venta ${sale.number} aprobada por Finanzas ($${sale.total.toLocaleString('es-AR')})`,
       outcome: 'Excepción autorizada',
@@ -182,6 +184,7 @@ router.patch('/:id/reject', requireRole('admin', 'finanzas'), async (req, res) =
       author: req.user._id,
       authorName: req.user.name,
       authorRole: req.user.role,
+      department: 'finanzas',
       type: 'credito',
       summary: `Venta ${sale.number} rechazada por Finanzas`,
       outcome: sale.rejectionReason,

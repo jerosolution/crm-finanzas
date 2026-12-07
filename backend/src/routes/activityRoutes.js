@@ -12,32 +12,36 @@ const COMMERCIAL_TYPES = ['llamada', 'whatsapp', 'visita', 'reunion', 'email', '
 const FINANCE_TYPES = ['venta', 'pago', 'credito', 'cobranza', 'consulta_factura', 'promesa_pago'];
 const MANUAL_TYPES = [...COMMERCIAL_TYPES, 'cobranza', 'consulta_factura', 'promesa_pago'];
 
-// Historial cronológico de un cliente (combina actividades + notas previas)
+function resolveDepartment(user, requestedDept) {
+  if (user.role === 'vendedor') return 'ventas';
+  if (user.role === 'finanzas') return 'finanzas';
+  return requestedDept === 'finanzas' ? 'finanzas' : 'ventas';
+}
+
+// Historial cronológico de un cliente separado estrictamente por departamento
 router.get('/client/:clientId', async (req, res) => {
   try {
-    const { category } = req.query;
-    const filter = { client: req.params.clientId };
-    if (category === 'comercial') filter.type = { $in: COMMERCIAL_TYPES };
-    if (category === 'financiero') filter.type = { $in: FINANCE_TYPES };
+    const department = resolveDepartment(req.user, req.query.department);
+    const filter = { client: req.params.clientId, department };
 
     const [activities, reminders] = await Promise.all([
       Activity.find(filter).sort({ createdAt: -1 }).limit(100).lean(),
-      Reminder.find({ client: req.params.clientId, status: 'pendiente' })
+      Reminder.find({ client: req.params.clientId, status: 'pendiente', department })
         .populate('assignedTo', 'name role')
         .sort({ dueAt: 1 })
         .lean(),
     ]);
 
-    res.json({ activities, reminders });
+    res.json({ activities, reminders, department });
   } catch {
     res.status(500).json({ error: 'No se pudo cargar el historial del cliente' });
   }
 });
 
-// Registrar nueva interacción comercial (+ recordatorio opcional en el mismo paso)
+// Registrar nueva interacción (+ recordatorio opcional en el mismo departamento)
 router.post('/client/:clientId', async (req, res) => {
   try {
-    const { type, summary, outcome, reminder } = req.body || {};
+    const { type, summary, outcome, reminder, department: reqDept } = req.body || {};
     if (!summary || !String(summary).trim()) {
       return res.status(400).json({ error: 'Escribe el resumen de la gestión' });
     }
@@ -45,6 +49,7 @@ router.post('/client/:clientId', async (req, res) => {
     const client = await Client.findById(req.params.clientId).lean();
     if (!client) return res.status(404).json({ error: 'Cliente no encontrado' });
 
+    const department = resolveDepartment(req.user, reqDept);
     const safeType = MANUAL_TYPES.includes(type) ? type : 'nota';
 
     const activity = await Activity.create({
@@ -52,6 +57,7 @@ router.post('/client/:clientId', async (req, res) => {
       author: req.user._id,
       authorName: req.user.name,
       authorRole: req.user.role,
+      department,
       type: safeType,
       summary: String(summary).trim(),
       outcome: outcome ? String(outcome).trim() : '',
@@ -63,6 +69,7 @@ router.post('/client/:clientId', async (req, res) => {
         client: client._id,
         assignedTo: reminder.assignedTo || req.user._id,
         createdBy: req.user._id,
+        department,
         title: String(reminder.title).trim(),
         notes: reminder.notes ? String(reminder.notes).trim() : '',
         dueAt: new Date(reminder.dueAt),
@@ -77,16 +84,17 @@ router.post('/client/:clientId', async (req, res) => {
   }
 });
 
-// Listar recordatorios (enriquecidos con el semáforo de crédito actual del cliente)
+// Listar recordatorios separados por departamento (enriquecidos con semáforo de crédito)
 router.get('/reminders', async (req, res) => {
   try {
-    const { status = 'pendiente', scope } = req.query;
-    const filter = {};
+    const { status = 'pendiente', scope, department: reqDept } = req.query;
+    const department = resolveDepartment(req.user, reqDept);
+    const filter = { department };
     if (status === 'pendiente' || status === 'completado') {
       filter.status = status;
     }
 
-    // Vendedores ven sus propios recordatorios; Admin/Finanzas pueden ver todos o solo los suyos
+    // Vendedores ven sus propios recordatorios; Admin/Finanzas pueden ver todos los de su departamento
     if (req.user.role === 'vendedor' || scope === 'mine') {
       filter.assignedTo = req.user._id;
     }
@@ -131,7 +139,7 @@ router.get('/reminders', async (req, res) => {
 // Crear nuevo recordatorio
 router.post('/reminders', async (req, res) => {
   try {
-    const { clientId, title, notes, dueAt, priority, assignedTo } = req.body || {};
+    const { clientId, title, notes, dueAt, priority, assignedTo, department: reqDept } = req.body || {};
     if (!clientId || !title || !dueAt) {
       return res.status(400).json({ error: 'Selecciona cliente, título y fecha del recordatorio' });
     }
@@ -139,10 +147,13 @@ router.post('/reminders', async (req, res) => {
     const client = await Client.findById(clientId).lean();
     if (!client) return res.status(404).json({ error: 'Cliente no encontrado' });
 
+    const department = resolveDepartment(req.user, reqDept);
+
     const reminder = await Reminder.create({
       client: client._id,
       assignedTo: assignedTo || req.user._id,
       createdBy: req.user._id,
+      department,
       title: String(title).trim(),
       notes: notes ? String(notes).trim() : '',
       dueAt: new Date(dueAt),
@@ -176,13 +187,14 @@ router.patch('/reminders/:id/complete', async (req, res) => {
     reminder.completionNote = completionNote ? String(completionNote).trim() : '';
     await reminder.save();
 
-    // Registrar automáticamente en el historial del cliente
-    const safeType = COMMERCIAL_TYPES.includes(activityType) ? activityType : 'llamada';
+    // Registrar automáticamente en el historial del mismo departamento
+    const safeType = MANUAL_TYPES.includes(activityType) ? activityType : 'llamada';
     await Activity.create({
       client: reminder.client,
       author: req.user._id,
       authorName: req.user.name,
       authorRole: req.user.role,
+      department: reminder.department || resolveDepartment(req.user),
       type: safeType,
       summary: `Recordatorio completado: ${reminder.title}`,
       outcome: reminder.completionNote || 'Gestión realizada',

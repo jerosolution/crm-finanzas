@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Bell, Check, Clock, Phone, MessageSquare, MapPin, Mail, FileText, Landmark } from 'lucide-react';
 import { apiRequest, formatDate, roleLabel } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 
 const TYPE_META: Record<string, { label: string; tone: string }> = {
   llamada: { label: 'Llamada', tone: 'badge-green' },
@@ -28,25 +29,32 @@ function TypeIcon({ type }: { type: string }) {
   if (type === 'whatsapp') return <MessageSquare size={12} />;
   if (type === 'visita') return <MapPin size={12} />;
   if (type === 'email') return <Mail size={12} />;
-  if (type === 'pago' || type === 'credito') return <Landmark size={12} />;
+  if (type === 'pago' || type === 'credito' || type === 'cobranza' || type === 'consulta_factura' || type === 'promesa_pago') {
+    return <Landmark size={12} />;
+  }
   return <FileText size={12} />;
 }
 
 export function ClientTimeline({
   clientId,
-  defaultType = 'llamada',
-  defaultCategory = 'todo',
+  initialDepartment = 'ventas',
 }: {
   clientId: string;
-  defaultType?: string;
-  defaultCategory?: 'todo' | 'comercial' | 'financiero';
+  initialDepartment?: 'ventas' | 'finanzas';
 }) {
+  const { user, isAdmin } = useAuth();
+  const lockedDept: 'ventas' | 'finanzas' | null =
+    user?.role === 'vendedor' ? 'ventas' : user?.role === 'finanzas' ? 'finanzas' : null;
+
+  const [activeDept, setActiveDept] = useState<'ventas' | 'finanzas'>(
+    lockedDept || initialDepartment
+  );
+
   const [activities, setActivities] = useState<any[]>([]);
   const [reminders, setReminders] = useState<any[]>([]);
-  const [category, setCategory] = useState<'todo' | 'comercial' | 'financiero'>(defaultCategory);
   const [loading, setLoading] = useState(true);
 
-  const [type, setType] = useState(defaultType);
+  const [type, setType] = useState(activeDept === 'finanzas' ? 'cobranza' : 'llamada');
   const [summary, setSummary] = useState('');
   const [outcome, setOutcome] = useState('');
   const [addReminder, setAddReminder] = useState(false);
@@ -55,15 +63,19 @@ export function ClientTimeline({
   const [remPriority, setRemPriority] = useState<'normal' | 'alta'>('normal');
   const [saving, setSaving] = useState(false);
 
-  // Reprogramar recordatorio con fecha exacta
   const [rescheduleId, setRescheduleId] = useState<string | null>(null);
   const [rescheduleDate, setRescheduleDate] = useState('');
+
+  useEffect(() => {
+    setType(activeDept === 'finanzas' ? 'cobranza' : 'llamada');
+  }, [activeDept]);
 
   const load = async () => {
     setLoading(true);
     try {
-      const qs = category === 'todo' ? '' : `?category=${category}`;
-      const res = await apiRequest(`/api/activities/client/${clientId}${qs}`);
+      const res = await apiRequest(
+        `/api/activities/client/${clientId}?department=${activeDept}`
+      );
       setActivities(res.activities || []);
       setReminders(res.reminders || []);
     } finally {
@@ -73,7 +85,7 @@ export function ClientTimeline({
 
   useEffect(() => {
     load();
-  }, [clientId, category]);
+  }, [clientId, activeDept]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,6 +98,7 @@ export function ClientTimeline({
           type,
           summary,
           outcome,
+          department: activeDept,
           reminder:
             addReminder && remTitle.trim() && remDueAt
               ? { title: remTitle.trim(), dueAt: remDueAt, priority: remPriority }
@@ -107,7 +120,10 @@ export function ClientTimeline({
   const completeReminder = async (remId: string) => {
     await apiRequest(`/api/activities/reminders/${remId}/complete`, {
       method: 'PATCH',
-      body: JSON.stringify({ completionNote: 'Completado desde la ficha del cliente' }),
+      body: JSON.stringify({
+        completionNote: 'Completado desde el historial',
+        activityType: activeDept === 'finanzas' ? 'cobranza' : 'llamada',
+      }),
     });
     await load();
   };
@@ -126,27 +142,32 @@ export function ClientTimeline({
   return (
     <div className="card">
       <div className="card-header" style={{ flexWrap: 'wrap' }}>
-        <h2 className="card-title">Historial de gestiones y recordatorios</h2>
-        <div className="filter-pills">
-          {[
-            { id: 'todo', label: 'Todo' },
-            { id: 'comercial', label: 'Comercial' },
-            { id: 'financiero', label: 'Finanzas' },
-          ].map((f) => (
+        <h2 className="card-title">
+          {activeDept === 'finanzas'
+            ? 'Historial de Finanzas y Cobranzas'
+            : 'Historial comercial (Ventas)'}
+        </h2>
+        {isAdmin && (
+          <div className="filter-pills">
             <button
-              key={f.id}
               type="button"
-              className={`filter-pill ${category === f.id ? 'active' : ''}`}
-              onClick={() => setCategory(f.id as any)}
+              className={`filter-pill ${activeDept === 'ventas' ? 'active' : ''}`}
+              onClick={() => setActiveDept('ventas')}
             >
-              {f.label}
+              Ventas
             </button>
-          ))}
-        </div>
+            <button
+              type="button"
+              className={`filter-pill ${activeDept === 'finanzas' ? 'active' : ''}`}
+              onClick={() => setActiveDept('finanzas')}
+            >
+              Finanzas
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        {/* Formulario rápido de gestión + recordatorio opcional */}
         <form
           onSubmit={handleSubmit}
           style={{
@@ -162,24 +183,39 @@ export function ClientTimeline({
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <select
               className="select"
-              style={{ width: 165 }}
+              style={{ width: 170 }}
               value={type}
               onChange={(e) => setType(e.target.value)}
             >
-              <option value="llamada">Llamada</option>
-              <option value="whatsapp">WhatsApp</option>
-              <option value="visita">Visita</option>
-              <option value="reunion">Reunión</option>
-              <option value="email">Email</option>
-              <option value="cobranza">Gestión de cobro</option>
-              <option value="consulta_factura">Duda de factura</option>
-              <option value="promesa_pago">Promesa de pago</option>
-              <option value="nota">Nota interna</option>
+              {activeDept === 'finanzas' ? (
+                <>
+                  <option value="cobranza">Gestión de cobro</option>
+                  <option value="consulta_factura">Duda de factura</option>
+                  <option value="promesa_pago">Promesa de pago</option>
+                  <option value="llamada">Llamada</option>
+                  <option value="whatsapp">WhatsApp</option>
+                  <option value="email">Email</option>
+                  <option value="nota">Nota interna</option>
+                </>
+              ) : (
+                <>
+                  <option value="llamada">Llamada</option>
+                  <option value="whatsapp">WhatsApp</option>
+                  <option value="visita">Visita</option>
+                  <option value="reunion">Reunión</option>
+                  <option value="email">Email</option>
+                  <option value="nota">Nota interna</option>
+                </>
+              )}
             </select>
             <input
               className="input"
               style={{ flex: 1, minWidth: 180 }}
-              placeholder="¿Qué hiciste o hablaste con este cliente?"
+              placeholder={
+                activeDept === 'finanzas'
+                  ? 'Registrar contacto de cobro o consulta sobre factura...'
+                  : '¿Qué hiciste o hablaste con este cliente?'
+              }
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
               required
@@ -188,7 +224,11 @@ export function ClientTimeline({
 
           <input
             className="input"
-            placeholder="Resultado breve (opcional — ej: Pide cotización, Promesa de pago...)"
+            placeholder={
+              activeDept === 'finanzas'
+                ? 'Acuerdo o detalle (opcional — ej: Transfiere el viernes, factura reenviada...)'
+                : 'Resultado breve (opcional — ej: Pide cotización, revisa stock...)'
+            }
             value={outcome}
             onChange={(e) => setOutcome(e.target.value)}
           />
@@ -218,7 +258,7 @@ export function ClientTimeline({
                 checked={addReminder}
                 onChange={(e) => setAddReminder(e.target.checked)}
               />
-              <Bell size={13} /> Agendar próximo recordatorio
+              <Bell size={13} /> Agendar recordatorio ({activeDept === 'finanzas' ? 'Finanzas' : 'Ventas'})
             </label>
             <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
               {saving ? 'Guardando...' : 'Guardar en historial'}
@@ -226,18 +266,16 @@ export function ClientTimeline({
           </div>
 
           {addReminder && (
-            <div
-              className="form-grid"
-              style={{
-                paddingTop: 10,
-                borderTop: '1px solid var(--border)',
-              }}
-            >
+            <div className="form-grid" style={{ paddingTop: 10, borderTop: '1px solid var(--border)' }}>
               <div className="form-field full">
                 <label className="form-label">¿Qué recordar? *</label>
                 <input
                   className="input"
-                  placeholder="Ej: Llamar para confirmar orden semanal"
+                  placeholder={
+                    activeDept === 'finanzas'
+                      ? 'Ej: Verificar transferencia prometida'
+                      : 'Ej: Llamar para confirmar orden semanal'
+                  }
                   required={addReminder}
                   value={remTitle}
                   onChange={(e) => setRemTitle(e.target.value)}
@@ -268,10 +306,17 @@ export function ClientTimeline({
           )}
         </form>
 
-        {/* Recordatorios pendientes de este cliente */}
         {reminders.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--green)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+            <div
+              style={{
+                fontSize: 11.5,
+                fontWeight: 700,
+                color: 'var(--green)',
+                textTransform: 'uppercase',
+                letterSpacing: '0.04em',
+              }}
+            >
               Recordatorios agendados ({reminders.length})
             </div>
             {reminders.map((r) => {
@@ -344,13 +389,12 @@ export function ClientTimeline({
           </div>
         )}
 
-        {/* Línea de tiempo */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {loading ? (
             <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Cargando historial...</div>
           ) : activities.length === 0 ? (
             <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
-              Todavía no hay movimientos en este filtro.
+              Todavía no hay anotaciones de {activeDept === 'finanzas' ? 'Finanzas' : 'Ventas'} para este cliente.
             </div>
           ) : (
             activities.map((a) => {

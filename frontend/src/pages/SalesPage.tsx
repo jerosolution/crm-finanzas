@@ -32,7 +32,7 @@ export function SalesPage() {
       const [salesRes, clientsRes, remRes] = await Promise.all([
         apiRequest(`/api/sales${qs}`),
         apiRequest('/api/clients'),
-        apiRequest('/api/activities/reminders?status=pendiente'),
+        apiRequest('/api/activities/reminders?status=pendiente&department=ventas'),
       ]);
       setSales(salesRes.sales || []);
       setClients(clientsRes.clients || []);

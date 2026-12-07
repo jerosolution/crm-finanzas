@@ -608,8 +608,7 @@ export function FinancePage() {
             <div className="modal-body" style={{ padding: 14 }}>
               <ClientTimeline
                 clientId={historyClient._id}
-                defaultType="cobranza"
-                defaultCategory="financiero"
+                initialDepartment="finanzas"
               />
             </div>
           </div>

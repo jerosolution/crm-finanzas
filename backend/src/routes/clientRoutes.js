@@ -176,6 +176,7 @@ router.patch('/:id/credit', requireRole('admin', 'finanzas'), async (req, res) =
       author: req.user._id,
       authorName: req.user.name,
       authorRole: req.user.role,
+      department: 'finanzas',
       type: 'credito',
       summary: `Política de crédito actualizada: límite $${Number(client.creditLimit || 0).toLocaleString('es-AR')} · regla ${client.creditStatusOverride}`,
       outcome: client.creditNotes || '',

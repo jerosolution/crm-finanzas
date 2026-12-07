@@ -45,7 +45,9 @@ export function SalesAgendaPanel({
   const load = async () => {
     setLoading(true);
     try {
-      const res = await apiRequest(`/api/activities/reminders?status=${statusFilter}`);
+      const res = await apiRequest(
+        `/api/activities/reminders?status=${statusFilter}&department=ventas`
+      );
       const list = res.reminders || [];
       setReminders(list);
       if (statusFilter === 'pendiente' && onCountChange) {
@@ -69,7 +71,7 @@ export function SalesAgendaPanel({
     try {
       await apiRequest('/api/activities/reminders', {
         method: 'POST',
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, department: 'ventas' }),
       });
       setShowNew(false);
       setForm({ clientId: '', title: '', dueAt: '', priority: 'normal', notes: '' });

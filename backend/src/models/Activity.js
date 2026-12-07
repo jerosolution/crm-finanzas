@@ -6,6 +6,12 @@ const activitySchema = new mongoose.Schema(
     author: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     authorName: { type: String, required: true },
     authorRole: { type: String, required: true },
+    department: {
+      type: String,
+      enum: ['ventas', 'finanzas'],
+      default: 'ventas',
+      index: true,
+    },
     type: {
       type: String,
       enum: [

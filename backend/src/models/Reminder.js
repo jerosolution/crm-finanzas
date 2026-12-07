@@ -5,6 +5,12 @@ const reminderSchema = new mongoose.Schema(
     client: { type: mongoose.Schema.Types.ObjectId, ref: 'Client', required: true, index: true },
     assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    department: {
+      type: String,
+      enum: ['ventas', 'finanzas'],
+      default: 'ventas',
+      index: true,
+    },
     title: { type: String, required: true, trim: true },
     notes: { type: String, trim: true, default: '' },
     dueAt: { type: Date, required: true, index: true },
