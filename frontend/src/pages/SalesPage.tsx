@@ -364,6 +364,17 @@ export function SalesPage() {
                       <span>
                         Deuda con esta venta: <strong>{formatMoney(projectedDebt)}</strong>
                       </span>
+                      <span>
+                        Plazo de Finanzas:{' '}
+                        <strong>{selectedClient.paymentTermsDays ?? 30} días</strong> (vence el{' '}
+                        {formatDate(
+                          new Date(
+                            Date.now() +
+                              Number(selectedClient.paymentTermsDays ?? 30) * 24 * 60 * 60 * 1000
+                          )
+                        )}
+                        )
+                      </span>
                     </div>
                     {selectedClient.credit.reasons.length > 0 && (
                       <div style={{ fontSize: 12 }}>

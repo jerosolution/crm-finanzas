@@ -33,6 +33,16 @@ export function FinancePage() {
   // Modal historial de cobranzas y dudas de facturas por cliente
   const [historyClient, setHistoryClient] = useState<{ _id: string; name: string } | null>(null);
 
+  // Modal editar cupo y plazo de cobro directo en Finanzas
+  const [creditTarget, setCreditTarget] = useState<any>(null);
+  const [creditEditForm, setCreditEditForm] = useState({
+    creditLimit: '0',
+    paymentTermsDays: '30',
+    creditStatusOverride: 'auto',
+    creditNotes: '',
+  });
+  const [savingCredit, setSavingCredit] = useState(false);
+
   const load = async () => {
     setLoading(true);
     try {
@@ -107,6 +117,37 @@ export function FinancePage() {
       await load();
     } finally {
       setSavingDue(false);
+    }
+  };
+
+  const openCreditEdit = (c: any) => {
+    setCreditTarget(c);
+    setCreditEditForm({
+      creditLimit: String(c.creditLimit ?? 0),
+      paymentTermsDays: String(c.paymentTermsDays ?? 30),
+      creditStatusOverride: c.creditStatusOverride || 'auto',
+      creditNotes: c.creditNotes || '',
+    });
+  };
+
+  const handleCreditEditSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!creditTarget) return;
+    setSavingCredit(true);
+    try {
+      await apiRequest(`/api/clients/${creditTarget._id}/credit`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          creditLimit: Number(creditEditForm.creditLimit || 0),
+          paymentTermsDays: Number(creditEditForm.paymentTermsDays || 0),
+          creditStatusOverride: creditEditForm.creditStatusOverride,
+          creditNotes: creditEditForm.creditNotes,
+        }),
+      });
+      setCreditTarget(null);
+      await load();
+    } finally {
+      setSavingCredit(false);
     }
   };
 
@@ -399,11 +440,12 @@ export function FinancePage() {
                 <tr>
                   <th>Cliente</th>
                   <th>Estado</th>
+                  <th className="text-right">Plazo de cobro</th>
                   <th className="text-right">Límite de deuda</th>
                   <th className="text-right">Deuda actual</th>
                   <th className="text-right">Disponible</th>
                   <th>Uso</th>
-                  <th className="text-right">Configurar</th>
+                  <th className="text-right">Acciones</th>
                 </tr>
               </thead>
               <tbody>
@@ -413,6 +455,9 @@ export function FinancePage() {
                     <td>
                       <CreditBadge status={c.credit.status} />
                     </td>
+                    <td className="text-right num" style={{ fontWeight: 600 }}>
+                      {c.paymentTermsDays ?? 30} días
+                    </td>
                     <td className="text-right num">{formatMoney(c.credit.creditLimit)}</td>
                     <td className="text-right num" style={{ fontWeight: 600 }}>
                       {formatMoney(c.credit.totalDebt)}
@@ -420,7 +465,7 @@ export function FinancePage() {
                     <td className="text-right num" style={{ color: 'var(--green)', fontWeight: 600 }}>
                       {formatMoney(c.credit.availableCredit)}
                     </td>
-                    <td style={{ width: 150 }}>
+                    <td style={{ width: 140 }}>
                       <div className="num" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
                         {c.credit.utilizationPct}%
                       </div>
@@ -434,9 +479,18 @@ export function FinancePage() {
                         >
                           <History size={13} /> Historial
                         </button>
-                        <Link to={`/clientes/${c._id}`} className="btn btn-secondary btn-sm">
-                          Ajustar límite
-                        </Link>
+                        {canManageFinance ? (
+                          <button
+                            className="btn btn-primary btn-sm"
+                            onClick={() => openCreditEdit(c)}
+                          >
+                            Cupo y plazo
+                          </button>
+                        ) : (
+                          <Link to={`/clientes/${c._id}`} className="btn btn-secondary btn-sm">
+                            Ver ficha
+                          </Link>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -587,6 +641,93 @@ export function FinancePage() {
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={savingDue}>
                   {savingDue ? 'Guardando...' : 'Guardar nueva fecha'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {creditTarget && (
+        <div className="modal-backdrop" onClick={() => setCreditTarget(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="modal-title">
+                Cupo y plazo de cobro — {creditTarget.name}
+              </h3>
+              <button className="btn-icon" onClick={() => setCreditTarget(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleCreditEditSubmit}>
+              <div className="modal-body">
+                <div className="form-grid">
+                  <div className="form-field">
+                    <label className="form-label">Límite de deuda ($) *</label>
+                    <input
+                      type="number"
+                      min="0"
+                      required
+                      className="input num"
+                      value={creditEditForm.creditLimit}
+                      onChange={(e) =>
+                        setCreditEditForm({ ...creditEditForm, creditLimit: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">Plazo de cobro (días) *</label>
+                    <input
+                      type="number"
+                      min="0"
+                      required
+                      className="input num"
+                      value={creditEditForm.paymentTermsDays}
+                      onChange={(e) =>
+                        setCreditEditForm({ ...creditEditForm, paymentTermsDays: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="form-field full">
+                    <label className="form-label">Regla de habilitación</label>
+                    <select
+                      className="select"
+                      value={creditEditForm.creditStatusOverride}
+                      onChange={(e) =>
+                        setCreditEditForm({
+                          ...creditEditForm,
+                          creditStatusOverride: e.target.value,
+                        })
+                      }
+                    >
+                      <option value="auto">Automática (según límite y vencimientos)</option>
+                      <option value="habilitado">Habilitar con excepción manual</option>
+                      <option value="bloqueado">Bloquear ventas manualmente</option>
+                    </select>
+                  </div>
+                  <div className="form-field full">
+                    <label className="form-label">Observación de Finanzas</label>
+                    <input
+                      className="input"
+                      placeholder="Ej: Plazo reducido a 15 días por acuerdo..."
+                      value={creditEditForm.creditNotes}
+                      onChange={(e) =>
+                        setCreditEditForm({ ...creditEditForm, creditNotes: e.target.value })
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setCreditTarget(null)}
+                >
+                  Cancelar
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={savingCredit}>
+                  {savingCredit ? 'Guardando...' : 'Guardar cupo y plazo'}
                 </button>
               </div>
             </form>
