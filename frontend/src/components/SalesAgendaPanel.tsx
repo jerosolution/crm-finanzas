@@ -38,6 +38,10 @@ export function SalesAgendaPanel({
   const [completionNote, setCompletionNote] = useState('');
   const [activityType, setActivityType] = useState('llamada');
 
+  // Modal reprogramar fecha exacta
+  const [snoozeTarget, setSnoozeTarget] = useState<any>(null);
+  const [snoozeDate, setSnoozeDate] = useState('');
+
   const load = async () => {
     setLoading(true);
     try {
@@ -87,11 +91,15 @@ export function SalesAgendaPanel({
     await load();
   };
 
-  const handleSnooze = async (id: string) => {
-    await apiRequest(`/api/activities/reminders/${id}/snooze`, {
+  const handleSnoozeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!snoozeTarget || !snoozeDate) return;
+    await apiRequest(`/api/activities/reminders/${snoozeTarget._id}/snooze`, {
       method: 'PATCH',
-      body: JSON.stringify({ days: 1 }),
+      body: JSON.stringify({ dueAt: snoozeDate }),
     });
+    setSnoozeTarget(null);
+    setSnoozeDate('');
     await load();
   };
 
@@ -207,10 +215,13 @@ export function SalesAgendaPanel({
                         </button>
                         <button
                           className="btn btn-secondary btn-sm"
-                          onClick={() => handleSnooze(r._id)}
-                          title="Posponer 1 día"
+                          onClick={() => {
+                            setSnoozeTarget(r);
+                            setSnoozeDate(new Date(r.dueAt).toISOString().slice(0, 16));
+                          }}
+                          title="Elegir nueva fecha y hora"
                         >
-                          <Clock size={13} /> +1d
+                          <Clock size={13} /> Reprogramar
                         </button>
                         <button
                           className="btn-icon"
@@ -432,6 +443,47 @@ export function SalesAgendaPanel({
                 </button>
                 <button type="submit" className="btn btn-primary">
                   Marcar completado
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {snoozeTarget && (
+        <div className="modal-backdrop" onClick={() => setSnoozeTarget(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="modal-title">Reprogramar recordatorio</h3>
+              <button className="btn-icon" onClick={() => setSnoozeTarget(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleSnoozeSubmit}>
+              <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ fontSize: 13 }}>
+                  <strong>{snoozeTarget.title}</strong> — {snoozeTarget.client?.name}
+                </div>
+                <div className="form-field">
+                  <label className="form-label">Nueva fecha y hora *</label>
+                  <input
+                    type="datetime-local"
+                    required
+                    className="input num"
+                    value={snoozeDate}
+                    onChange={(e) => setSnoozeDate(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setSnoozeTarget(null)}
+                >
+                  Cancelar
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  Guardar nueva fecha
                 </button>
               </div>
             </form>

@@ -9,6 +9,9 @@ const TYPE_META: Record<string, { label: string; tone: string }> = {
   reunion: { label: 'Reunión', tone: 'badge-neutral' },
   email: { label: 'Email', tone: 'badge-neutral' },
   nota: { label: 'Nota', tone: 'badge-neutral' },
+  cobranza: { label: 'Gestión de cobro', tone: 'badge-amber' },
+  consulta_factura: { label: 'Duda de factura', tone: 'badge-amber' },
+  promesa_pago: { label: 'Promesa de pago', tone: 'badge-green' },
   venta: { label: 'Venta', tone: 'badge-amber' },
   pago: { label: 'Cobro', tone: 'badge-green' },
   credito: { label: 'Crédito', tone: 'badge-amber' },
@@ -29,13 +32,21 @@ function TypeIcon({ type }: { type: string }) {
   return <FileText size={12} />;
 }
 
-export function ClientTimeline({ clientId }: { clientId: string }) {
+export function ClientTimeline({
+  clientId,
+  defaultType = 'llamada',
+  defaultCategory = 'todo',
+}: {
+  clientId: string;
+  defaultType?: string;
+  defaultCategory?: 'todo' | 'comercial' | 'financiero';
+}) {
   const [activities, setActivities] = useState<any[]>([]);
   const [reminders, setReminders] = useState<any[]>([]);
-  const [category, setCategory] = useState<'todo' | 'comercial' | 'financiero'>('todo');
+  const [category, setCategory] = useState<'todo' | 'comercial' | 'financiero'>(defaultCategory);
   const [loading, setLoading] = useState(true);
 
-  const [type, setType] = useState('llamada');
+  const [type, setType] = useState(defaultType);
   const [summary, setSummary] = useState('');
   const [outcome, setOutcome] = useState('');
   const [addReminder, setAddReminder] = useState(false);
@@ -43,6 +54,10 @@ export function ClientTimeline({ clientId }: { clientId: string }) {
   const [remDueAt, setRemDueAt] = useState('');
   const [remPriority, setRemPriority] = useState<'normal' | 'alta'>('normal');
   const [saving, setSaving] = useState(false);
+
+  // Reprogramar recordatorio con fecha exacta
+  const [rescheduleId, setRescheduleId] = useState<string | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState('');
 
   const load = async () => {
     setLoading(true);
@@ -97,11 +112,14 @@ export function ClientTimeline({ clientId }: { clientId: string }) {
     await load();
   };
 
-  const snoozeReminder = async (remId: string) => {
+  const saveReschedule = async (remId: string) => {
+    if (!rescheduleDate) return;
     await apiRequest(`/api/activities/reminders/${remId}/snooze`, {
       method: 'PATCH',
-      body: JSON.stringify({ days: 1 }),
+      body: JSON.stringify({ dueAt: rescheduleDate }),
     });
+    setRescheduleId(null);
+    setRescheduleDate('');
     await load();
   };
 
@@ -144,7 +162,7 @@ export function ClientTimeline({ clientId }: { clientId: string }) {
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <select
               className="select"
-              style={{ width: 135 }}
+              style={{ width: 165 }}
               value={type}
               onChange={(e) => setType(e.target.value)}
             >
@@ -153,6 +171,9 @@ export function ClientTimeline({ clientId }: { clientId: string }) {
               <option value="visita">Visita</option>
               <option value="reunion">Reunión</option>
               <option value="email">Email</option>
+              <option value="cobranza">Gestión de cobro</option>
+              <option value="consulta_factura">Duda de factura</option>
+              <option value="promesa_pago">Promesa de pago</option>
               <option value="nota">Nota interna</option>
             </select>
             <input
@@ -276,23 +297,46 @@ export function ClientTimeline({ clientId }: { clientId: string }) {
                       {formatDateTime(r.dueAt)} · {r.assignedTo?.name || 'Equipo'}
                     </div>
                   </div>
-                  <div style={{ display: 'inline-flex', gap: 5, flexShrink: 0 }}>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => completeReminder(r._id)}
-                      title="Marcar completado"
-                    >
-                      <Check size={12} />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => snoozeReminder(r._id)}
-                      title="Posponer 1 día"
-                    >
-                      <Clock size={12} /> +1d
-                    </button>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6, flexShrink: 0 }}>
+                    <div style={{ display: 'inline-flex', gap: 5 }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => completeReminder(r._id)}
+                        title="Marcar completado"
+                      >
+                        <Check size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => {
+                          setRescheduleId(rescheduleId === r._id ? null : r._id);
+                          setRescheduleDate(new Date(r.dueAt).toISOString().slice(0, 16));
+                        }}
+                        title="Elegir nueva fecha"
+                      >
+                        <Clock size={12} /> Fecha
+                      </button>
+                    </div>
+                    {rescheduleId === r._id && (
+                      <div style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+                        <input
+                          type="datetime-local"
+                          className="input num"
+                          style={{ padding: '4px 6px', fontSize: 11.5, width: 165 }}
+                          value={rescheduleDate}
+                          onChange={(e) => setRescheduleDate(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => saveReschedule(r._id)}
+                        >
+                          OK
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               );

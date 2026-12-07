@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, X, DollarSign, Search } from 'lucide-react';
+import { Check, X, DollarSign, Search, CalendarClock, History } from 'lucide-react';
 import { apiRequest, formatDate, formatMoney } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { CreditBadge, CreditBar } from '../components/CreditBadge';
+import { ClientTimeline } from '../components/ClientTimeline';
 
 export function FinancePage() {
   const { canManageFinance } = useAuth();
@@ -22,6 +23,15 @@ export function FinancePage() {
   const [payMethod, setPayMethod] = useState('transferencia');
   const [payRef, setPayRef] = useState('');
   const [savingPay, setSavingPay] = useState(false);
+
+  // Modal reprogramar fecha exacta de vencimiento
+  const [dueTarget, setDueTarget] = useState<any>(null);
+  const [newDueDate, setNewDueDate] = useState('');
+  const [dueReason, setDueReason] = useState('');
+  const [savingDue, setSavingDue] = useState(false);
+
+  // Modal historial de cobranzas y dudas de facturas por cliente
+  const [historyClient, setHistoryClient] = useState<{ _id: string; name: string } | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -76,6 +86,28 @@ export function FinancePage() {
       body: JSON.stringify(action === 'reject' ? { reason: 'Rechazada por Finanzas' } : {}),
     });
     await load();
+  };
+
+  const openRescheduleDue = (item: any) => {
+    setDueTarget(item);
+    setNewDueDate(new Date(item.dueDate).toISOString().slice(0, 10));
+    setDueReason('');
+  };
+
+  const handleRescheduleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dueTarget || !newDueDate) return;
+    setSavingDue(true);
+    try {
+      await apiRequest(`/api/finance/sales/${dueTarget._id}/due-date`, {
+        method: 'PATCH',
+        body: JSON.stringify({ dueDate: newDueDate, reason: dueReason }),
+      });
+      setDueTarget(null);
+      await load();
+    } finally {
+      setSavingDue(false);
+    }
   };
 
   if (loading || !data) {
@@ -264,12 +296,32 @@ export function FinancePage() {
                       </td>
                       {canManageFinance && (
                         <td className="text-right">
-                          <button
-                            className="btn btn-primary btn-sm"
-                            onClick={() => openQuickPay(item)}
-                          >
-                            <DollarSign size={13} /> Cobrar
-                          </button>
+                          <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                            <button
+                              className="btn btn-primary btn-sm"
+                              onClick={() => openQuickPay(item)}
+                            >
+                              <DollarSign size={13} /> Cobrar
+                            </button>
+                            <button
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => openRescheduleDue(item)}
+                              title="Elegir nueva fecha exacta de vencimiento"
+                            >
+                              <CalendarClock size={13} /> Fecha
+                            </button>
+                            {item.client?._id && (
+                              <button
+                                className="btn btn-secondary btn-sm"
+                                onClick={() =>
+                                  setHistoryClient({ _id: item.client._id, name: item.client.name })
+                                }
+                                title="Historial de cobros y dudas de facturas"
+                              >
+                                <History size={13} /> Historial
+                              </button>
+                            )}
+                          </div>
                         </td>
                       )}
                     </tr>
@@ -375,9 +427,17 @@ export function FinancePage() {
                       <CreditBar pct={c.credit.utilizationPct} status={c.credit.status} />
                     </td>
                     <td className="text-right">
-                      <Link to={`/clientes/${c._id}`} className="btn btn-secondary btn-sm">
-                        Ajustar límite
-                      </Link>
+                      <div style={{ display: 'inline-flex', gap: 6 }}>
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => setHistoryClient({ _id: c._id, name: c.name })}
+                        >
+                          <History size={13} /> Historial
+                        </button>
+                        <Link to={`/clientes/${c._id}`} className="btn btn-secondary btn-sm">
+                          Ajustar límite
+                        </Link>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -481,6 +541,77 @@ export function FinancePage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {dueTarget && (
+        <div className="modal-backdrop" onClick={() => setDueTarget(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="modal-title">
+                Reprogramar vencimiento — {dueTarget.number} ({dueTarget.client?.name})
+              </h3>
+              <button className="btn-icon" onClick={() => setDueTarget(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleRescheduleSubmit}>
+              <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
+                  Vencimiento actual: <strong className="num">{formatDate(dueTarget.dueDate)}</strong> · Saldo:{' '}
+                  <strong className="num">{formatMoney(dueTarget.remaining)}</strong>
+                </div>
+                <div className="form-field">
+                  <label className="form-label">Nueva fecha exacta de cobro *</label>
+                  <input
+                    type="date"
+                    required
+                    className="input num"
+                    value={newDueDate}
+                    onChange={(e) => setNewDueDate(e.target.value)}
+                  />
+                </div>
+                <div className="form-field">
+                  <label className="form-label">Motivo / acuerdo con el cliente</label>
+                  <input
+                    className="input"
+                    placeholder="Ej: Promesa de transferencia confirmada con tesorería..."
+                    value={dueReason}
+                    onChange={(e) => setDueReason(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={() => setDueTarget(null)}>
+                  Cancelar
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={savingDue}>
+                  {savingDue ? 'Guardando...' : 'Guardar nueva fecha'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {historyClient && (
+        <div className="modal-backdrop" onClick={() => setHistoryClient(null)}>
+          <div className="modal" style={{ maxWidth: 680 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="modal-title">
+                Historial de cobranzas y consultas — {historyClient.name}
+              </h3>
+              <button className="btn-icon" onClick={() => setHistoryClient(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="modal-body" style={{ padding: 14 }}>
+              <ClientTimeline
+                clientId={historyClient._id}
+                defaultType="cobranza"
+                defaultCategory="financiero"
+              />
+            </div>
           </div>
         </div>
       )}

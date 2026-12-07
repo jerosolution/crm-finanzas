@@ -9,7 +9,8 @@ const router = express.Router();
 router.use(requireAuth);
 
 const COMMERCIAL_TYPES = ['llamada', 'whatsapp', 'visita', 'reunion', 'email', 'nota'];
-const FINANCE_TYPES = ['venta', 'pago', 'credito'];
+const FINANCE_TYPES = ['venta', 'pago', 'credito', 'cobranza', 'consulta_factura', 'promesa_pago'];
+const MANUAL_TYPES = [...COMMERCIAL_TYPES, 'cobranza', 'consulta_factura', 'promesa_pago'];
 
 // Historial cronológico de un cliente (combina actividades + notas previas)
 router.get('/client/:clientId', async (req, res) => {
@@ -44,7 +45,7 @@ router.post('/client/:clientId', async (req, res) => {
     const client = await Client.findById(req.params.clientId).lean();
     if (!client) return res.status(404).json({ error: 'Cliente no encontrado' });
 
-    const safeType = COMMERCIAL_TYPES.includes(type) ? type : 'nota';
+    const safeType = MANUAL_TYPES.includes(type) ? type : 'nota';
 
     const activity = await Activity.create({
       client: client._id,

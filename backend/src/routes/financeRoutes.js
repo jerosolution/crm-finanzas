@@ -172,4 +172,41 @@ router.post('/payments', requireRole('admin', 'finanzas'), async (req, res) => {
   }
 });
 
+// Reprogramar fecha de vencimiento de un cobro/comprobante a una fecha exacta (SOLO Finanzas / Admin)
+router.patch('/sales/:id/due-date', requireRole('admin', 'finanzas'), async (req, res) => {
+  try {
+    const { dueDate, reason } = req.body || {};
+    if (!dueDate) {
+      return res.status(400).json({ error: 'Selecciona una nueva fecha de vencimiento' });
+    }
+    const parsedDate = new Date(`${String(dueDate).slice(0, 10)}T12:00:00`);
+    if (Number.isNaN(parsedDate.getTime())) {
+      return res.status(400).json({ error: 'Fecha inválida' });
+    }
+
+    const sale = await Sale.findById(req.params.id);
+    if (!sale) return res.status(404).json({ error: 'Comprobante no encontrado' });
+
+    const prevDate = new Date(sale.dueDate).toLocaleDateString('es-AR');
+    const nextDate = parsedDate.toLocaleDateString('es-AR');
+    sale.dueDate = parsedDate;
+    await sale.save();
+
+    await Activity.create({
+      client: sale.client,
+      author: req.user._id,
+      authorName: req.user.name,
+      authorRole: req.user.role,
+      type: 'cobranza',
+      summary: `Vencimiento de ${sale.number} reprogramado de ${prevDate} a ${nextDate}`,
+      outcome: reason ? String(reason).trim() : 'Nueva fecha de cobro acordada',
+    });
+
+    res.json({ sale });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'No se pudo reprogramar la fecha de vencimiento' });
+  }
+});
+
 export default router;
