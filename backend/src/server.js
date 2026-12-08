@@ -9,6 +9,7 @@ import clientRoutes from './routes/clientRoutes.js';
 import saleRoutes from './routes/saleRoutes.js';
 import financeRoutes from './routes/financeRoutes.js';
 import activityRoutes from './routes/activityRoutes.js';
+import staffRoutes from './routes/staffRoutes.js';
 
 const app = express();
 
@@ -55,6 +56,7 @@ app.use('/api/clients', clientRoutes);
 app.use('/api/sales', saleRoutes);
 app.use('/api/finance', financeRoutes);
 app.use('/api/activities', activityRoutes);
+app.use('/api/staff', staffRoutes);
 
 app.use((_req, res) => {
   res.status(404).json({ error: 'Ruta no encontrada' });

@@ -5,12 +5,13 @@ import { apiRequest, formatDate, formatMoney } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { CreditBadge, CreditBar } from '../components/CreditBadge';
 import { ClientTimeline } from '../components/ClientTimeline';
+import { StaffPayrollPanel } from '../components/StaffPayrollPanel';
 
 export function FinancePage() {
   const { canManageFinance } = useAuth();
   const [data, setData] = useState<any>(null);
   const [clients, setClients] = useState<any[]>([]);
-  const [tab, setTab] = useState<'vencimientos' | 'aprobaciones' | 'limites' | 'pagos'>(
+  const [tab, setTab] = useState<'vencimientos' | 'aprobaciones' | 'limites' | 'pagos' | 'personal'>(
     'vencimientos'
   );
   const [dueFilter, setDueFilter] = useState<'todos' | 'vencido' | 'por_vencer'>('todos');
@@ -257,6 +258,15 @@ export function FinancePage() {
             >
               Últimos cobros ({filteredPayments.length})
             </button>
+            {canManageFinance && (
+              <button
+                type="button"
+                className={`filter-pill ${tab === 'personal' ? 'active' : ''}`}
+                onClick={() => setTab('personal')}
+              >
+                Personal y sueldos
+              </button>
+            )}
           </div>
         </div>
 
@@ -280,6 +290,9 @@ export function FinancePage() {
         )}
       </div>
 
+      {tab === 'personal' && canManageFinance ? (
+        <StaffPayrollPanel />
+      ) : (
       <div className="card">
         <div className="table-wrap">
           {tab === 'vencimientos' && (
@@ -536,6 +549,7 @@ export function FinancePage() {
           )}
         </div>
       </div>
+      )}
 
       {payTarget && (
         <div className="modal-backdrop" onClick={() => setPayTarget(null)}>
