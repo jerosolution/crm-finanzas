@@ -14,6 +14,12 @@ const paymentSchema = new mongoose.Schema(
     date: { type: Date, default: Date.now },
     recordedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     notes: { type: String, trim: true, default: '' },
+    reconciled: {
+      type: String,
+      enum: ['conciliado', 'pendiente', 'con_diferencia'],
+      default: 'pendiente',
+    },
+    reconcileNote: { type: String, trim: true, default: '' },
   },
   { timestamps: true }
 );

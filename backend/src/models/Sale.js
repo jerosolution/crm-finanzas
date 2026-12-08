@@ -31,6 +31,12 @@ const saleSchema = new mongoose.Schema(
     approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     approvedAt: { type: Date, default: null },
     rejectionReason: { type: String, trim: true, default: '' },
+    reconciled: {
+      type: String,
+      enum: ['conciliado', 'pendiente', 'con_diferencia'],
+      default: 'pendiente',
+    },
+    reconcileNote: { type: String, trim: true, default: '' },
   },
   { timestamps: true }
 );

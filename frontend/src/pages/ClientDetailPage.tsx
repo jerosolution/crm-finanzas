@@ -11,7 +11,11 @@ export function ClientDetailPage() {
   const { canManageFinance } = useAuth();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'ventas' | 'pagos'>('ventas');
+  const [tab, setTab] = useState<'ventas' | 'pagos' | 'conciliacion'>('ventas');
+  const [recStatus, setRecStatus] = useState('conciliado');
+  const [recBalance, setRecBalance] = useState('');
+  const [recNotes, setRecNotes] = useState('');
+  const [savingRec, setSavingRec] = useState(false);
 
   // Política de crédito (Finanzas)
   const [creditForm, setCreditForm] = useState({
@@ -45,6 +49,15 @@ export function ClientDetailPage() {
         creditStatusOverride: res.client.creditStatusOverride || 'auto',
         creditNotes: res.client.creditNotes || '',
       });
+      setRecStatus(res.client.reconciliationStatus || 'conciliado');
+      setRecBalance(
+        String(
+          res.client.reconciledBalance !== null && res.client.reconciledBalance !== undefined
+            ? res.client.reconciledBalance
+            : res.client.credit?.totalDebt || 0
+        )
+      );
+      setRecNotes(res.client.reconciliationNotes || '');
     } finally {
       setLoading(false);
     }
@@ -98,6 +111,24 @@ export function ClientDetailPage() {
     }
   };
 
+  const handleSaveReconciliation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingRec(true);
+    try {
+      await apiRequest(`/api/finance/reconciliation/client/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          reconciliationStatus: recStatus,
+          reconciledBalance: Number(recBalance || 0),
+          reconciliationNotes: recNotes,
+        }),
+      });
+      await load();
+    } finally {
+      setSavingRec(false);
+    }
+  };
+
   if (loading || !data) {
     return <div className="empty-state">Cargando ficha del cliente...</div>;
   }
@@ -116,21 +147,24 @@ export function ClientDetailPage() {
 
   return (
     <div>
-      <div style={{ marginBottom: 14 }}>
+      <div className="breadcrumb">
+        <span>Finanzas</span>
+        <span>/</span>
         <Link
           to="/clientes"
           style={{
             display: 'inline-flex',
             alignItems: 'center',
-            gap: 6,
-            color: 'var(--ink-secondary)',
+            gap: 4,
+            color: 'var(--green)',
             textDecoration: 'none',
-            fontSize: 13,
-            fontWeight: 500,
+            fontWeight: 600,
           }}
         >
-          <ArrowLeft size={15} /> Volver a clientes
+          <ArrowLeft size={14} /> Clientes
         </Link>
+        <span>/</span>
+        <span>Ficha de cliente</span>
       </div>
 
       <div className="page-header">
@@ -326,7 +360,7 @@ export function ClientDetailPage() {
             </div>
           </div>
 
-          <ClientTimeline clientId={client._id} />
+          <ClientTimeline clientId={client._id} onFinanceChanged={load} />
         </div>
 
         {/* Columna derecha: Ventas y Pagos */}
@@ -347,11 +381,94 @@ export function ClientDetailPage() {
               >
                 Pagos registrados ({payments.length})
               </button>
+              {canManageFinance && (
+                <button
+                  type="button"
+                  className={`filter-pill ${tab === 'conciliacion' ? 'active' : ''}`}
+                  onClick={() => setTab('conciliacion')}
+                >
+                  Conciliación
+                </button>
+              )}
             </div>
           </div>
 
           <div className="table-wrap">
-            {tab === 'ventas' ? (
+            {tab === 'conciliacion' && canManageFinance ? (
+              <div className="card-body">
+                <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+                  <div className="kpi-card">
+                    <div className="kpi-label">Saldo en sistema</div>
+                    <div className="kpi-value num">{formatMoney(credit.totalDebt)}</div>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="kpi-label">Último saldo conciliado</div>
+                    <div className="kpi-value num green">
+                      {client.reconciledBalance !== null && client.reconciledBalance !== undefined
+                        ? formatMoney(client.reconciledBalance)
+                        : 'Sin conciliar'}
+                    </div>
+                    <div className="kpi-meta">
+                      Última fecha: {formatDate(client.lastReconciledAt)}
+                    </div>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="kpi-label">Diferencia</div>
+                    <div
+                      className={`kpi-value num ${
+                        client.reconciledBalance !== null &&
+                        client.reconciledBalance !== undefined &&
+                        credit.totalDebt - client.reconciledBalance !== 0
+                          ? 'red'
+                          : 'green'
+                      }`}
+                    >
+                      {client.reconciledBalance !== null && client.reconciledBalance !== undefined
+                        ? formatMoney(credit.totalDebt - client.reconciledBalance)
+                        : '—'}
+                    </div>
+                  </div>
+                </div>
+
+                <form onSubmit={handleSaveReconciliation} className="form-grid">
+                  <div className="form-field">
+                    <label className="form-label">Estado de conciliación</label>
+                    <select
+                      className="select"
+                      value={recStatus}
+                      onChange={(e) => setRecStatus(e.target.value)}
+                    >
+                      <option value="conciliado">Conciliado</option>
+                      <option value="pendiente">Pendiente</option>
+                      <option value="con_diferencia">Con diferencia</option>
+                    </select>
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">Saldo conciliado ($)</label>
+                    <input
+                      type="number"
+                      className="input num"
+                      value={recBalance}
+                      onChange={(e) => setRecBalance(e.target.value)}
+                    />
+                  </div>
+                  <div className="form-field full">
+                    <label className="form-label">Observaciones contra extracto / papeles</label>
+                    <input
+                      className="input"
+                      placeholder="Ej: Validado contra extracto bancario..."
+                      value={recNotes}
+                      onChange={(e) => setRecNotes(e.target.value)}
+                    />
+                  </div>
+                  <div className="form-field full">
+                    <button type="submit" className="btn btn-primary" disabled={savingRec}>
+                      {savingRec ? 'Guardando...' : 'Registrar conciliación'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            ) : tab === 'ventas' ? (
               sales.length === 0 ? (
                 <div className="empty-state">Este cliente todavía no tiene ventas cargadas.</div>
               ) : (

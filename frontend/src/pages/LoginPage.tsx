@@ -28,12 +28,12 @@ export function LoginPage() {
     <div className="login-page">
       <div className="login-box">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 20 }}>
-          <div className="brand-mark">CG</div>
+          <div className="brand-mark">TA</div>
           <div>
             <div className="brand-name" style={{ fontSize: 16 }}>
-              CampoGestión
+              Telsoft Agenda
             </div>
-            <div className="brand-sub">CRM Comercial y Control de Crédito</div>
+            <div className="brand-sub">Ventas, Finanzas y Personal</div>
           </div>
         </div>
 

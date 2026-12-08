@@ -3,6 +3,10 @@ import { Client } from '../models/Client.js';
 import { Sale } from '../models/Sale.js';
 import { Payment } from '../models/Payment.js';
 import { Activity } from '../models/Activity.js';
+import { Reminder } from '../models/Reminder.js';
+import { Employee } from '../models/Employee.js';
+import { EmployeeMovement } from '../models/EmployeeMovement.js';
+import { PayrollClose } from '../models/PayrollClose.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { enrichClientsWithCredit } from '../services/creditService.js';
 
@@ -208,6 +212,153 @@ router.patch('/sales/:id/due-date', requireRole('admin', 'finanzas'), async (req
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'No se pudo reprogramar la fecha de vencimiento' });
+  }
+});
+
+// --- Conciliación Bancaria y de Cuentas (SOLO Finanzas / Admin) ---
+router.get('/reconciliation', requireRole('admin', 'finanzas'), async (_req, res) => {
+  try {
+    const [bankEvents, payments, sales, clients] = await Promise.all([
+      Activity.find({ type: 'pago_banco' })
+        .populate('client', 'name contactName phone')
+        .sort({ createdAt: -1 })
+        .limit(100)
+        .lean(),
+      Payment.find()
+        .populate('client', 'name')
+        .populate('sale', 'number')
+        .sort({ date: -1 })
+        .limit(100)
+        .lean(),
+      Sale.find({ status: { $in: ['aprobada', 'pagada'] } })
+        .populate('client', 'name')
+        .sort({ issueDate: -1 })
+        .limit(100)
+        .lean(),
+      Client.find({ active: true }).sort({ name: 1 }).lean(),
+    ]);
+
+    const enrichedClients = await enrichClientsWithCredit(clients);
+
+    res.json({
+      bankEvents,
+      payments,
+      sales,
+      clients: enrichedClients,
+    });
+  } catch {
+    res.status(500).json({ error: 'Error al cargar conciliación bancaria' });
+  }
+});
+
+router.patch('/reconciliation/sale/:id', requireRole('admin', 'finanzas'), async (req, res) => {
+  try {
+    const { reconciled, reconcileNote } = req.body || {};
+    const update = {};
+    if (['conciliado', 'pendiente', 'con_diferencia'].includes(reconciled)) {
+      update.reconciled = reconciled;
+    }
+    if (reconcileNote !== undefined) update.reconcileNote = String(reconcileNote).trim();
+    const sale = await Sale.findByIdAndUpdate(req.params.id, { $set: update }, { new: true }).lean();
+    if (!sale) return res.status(404).json({ error: 'Comprobante no encontrado' });
+    res.json({ sale });
+  } catch {
+    res.status(500).json({ error: 'No se pudo actualizar la conciliación del comprobante' });
+  }
+});
+
+router.patch('/reconciliation/payment/:id', requireRole('admin', 'finanzas'), async (req, res) => {
+  try {
+    const { reconciled, reconcileNote } = req.body || {};
+    const update = {};
+    if (['conciliado', 'pendiente', 'con_diferencia'].includes(reconciled)) {
+      update.reconciled = reconciled;
+    }
+    if (reconcileNote !== undefined) update.reconcileNote = String(reconcileNote).trim();
+    const payment = await Payment.findByIdAndUpdate(
+      req.params.id,
+      { $set: update },
+      { new: true }
+    ).lean();
+    if (!payment) return res.status(404).json({ error: 'Pago no encontrado' });
+    res.json({ payment });
+  } catch {
+    res.status(500).json({ error: 'No se pudo actualizar la conciliación del pago' });
+  }
+});
+
+router.patch('/reconciliation/client/:id', requireRole('admin', 'finanzas'), async (req, res) => {
+  try {
+    const { reconciliationStatus, reconciledBalance, reconciliationNotes } = req.body || {};
+    const status = ['conciliado', 'pendiente', 'con_diferencia'].includes(reconciliationStatus)
+      ? reconciliationStatus
+      : 'conciliado';
+    const balance = Number(reconciledBalance ?? 0);
+    const notes = reconciliationNotes ? String(reconciliationNotes).trim() : '';
+
+    const client = await Client.findByIdAndUpdate(
+      req.params.id,
+      {
+        $set: {
+          reconciliationStatus: status,
+          lastReconciledAt: new Date(),
+          reconciledBalance: balance,
+          reconciliationNotes: notes,
+        },
+      },
+      { new: true }
+    ).lean();
+    if (!client) return res.status(404).json({ error: 'Cliente no encontrado' });
+
+    await Activity.create({
+      client: client._id,
+      author: req.user._id,
+      authorName: req.user.name,
+      authorRole: req.user.role,
+      department: 'finanzas',
+      type: 'conciliacion',
+      summary:
+        status === 'conciliado'
+          ? `Cuenta conciliada ($${Math.round(balance).toLocaleString('es-AR')})`
+          : `Conciliación registrada como "${status}"`,
+      outcome: notes,
+    });
+
+    res.json({ client });
+  } catch {
+    res.status(500).json({ error: 'No se pudo registrar la conciliación del cliente' });
+  }
+});
+
+// Respaldo JSON completo de la base de datos (sin contraseñas) — SOLO Finanzas / Admin
+router.get('/export-backup', requireRole('admin', 'finanzas'), async (_req, res) => {
+  try {
+    const [clients, sales, payments, activities, reminders, employees, staffMovements, payrollCloses] =
+      await Promise.all([
+        Client.find().lean(),
+        Sale.find().lean(),
+        Payment.find().lean(),
+        Activity.find().lean(),
+        Reminder.find().lean(),
+        Employee.find().lean(),
+        EmployeeMovement.find().lean(),
+        PayrollClose.find().lean(),
+      ]);
+
+    res.json({
+      exportedAt: new Date().toISOString(),
+      app: 'Telsoft Agenda',
+      clients,
+      sales,
+      payments,
+      activities,
+      reminders,
+      employees,
+      staffMovements,
+      payrollCloses,
+    });
+  } catch {
+    res.status(500).json({ error: 'No se pudo generar el respaldo JSON' });
   }
 });
 

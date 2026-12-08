@@ -2,15 +2,32 @@ import express from 'express';
 import { Activity } from '../models/Activity.js';
 import { Reminder } from '../models/Reminder.js';
 import { Client } from '../models/Client.js';
-import { requireAuth } from '../middleware/auth.js';
+import { Sale } from '../models/Sale.js';
+import { Payment } from '../models/Payment.js';
+import { requireAuth, requireRole } from '../middleware/auth.js';
 import { enrichClientsWithCredit } from '../services/creditService.js';
 
 const router = express.Router();
 router.use(requireAuth);
 
 const COMMERCIAL_TYPES = ['llamada', 'whatsapp', 'visita', 'reunion', 'email', 'nota'];
-const FINANCE_TYPES = ['venta', 'pago', 'credito', 'cobranza', 'consulta_factura', 'promesa_pago'];
-const MANUAL_TYPES = [...COMMERCIAL_TYPES, 'cobranza', 'consulta_factura', 'promesa_pago'];
+const FINANCE_TYPES = [
+  'venta',
+  'pago',
+  'credito',
+  'cobranza',
+  'consulta_factura',
+  'promesa_pago',
+  'pago_banco',
+  'conciliacion',
+];
+const MANUAL_TYPES = [
+  ...COMMERCIAL_TYPES,
+  'cobranza',
+  'consulta_factura',
+  'promesa_pago',
+  'pago_banco',
+];
 
 function resolveDepartment(user, requestedDept) {
   if (user.role === 'vendedor') return 'ventas';
@@ -41,7 +58,19 @@ router.get('/client/:clientId', async (req, res) => {
 // Registrar nueva interacción (+ recordatorio opcional en el mismo departamento)
 router.post('/client/:clientId', async (req, res) => {
   try {
-    const { type, summary, outcome, reminder, department: reqDept } = req.body || {};
+    const {
+      type,
+      summary,
+      outcome,
+      reminder,
+      department: reqDept,
+      promisedAmount,
+      promisedDate,
+      reportedAmount,
+      estimatedDate,
+      paymentMethod,
+      askReceipt,
+    } = req.body || {};
     if (!summary || !String(summary).trim()) {
       return res.status(400).json({ error: 'Escribe el resumen de la gestión' });
     }
@@ -52,7 +81,7 @@ router.post('/client/:clientId', async (req, res) => {
     const department = resolveDepartment(req.user, reqDept);
     const safeType = MANUAL_TYPES.includes(type) ? type : 'nota';
 
-    const activity = await Activity.create({
+    const payload = {
       client: client._id,
       author: req.user._id,
       authorName: req.user.name,
@@ -61,7 +90,23 @@ router.post('/client/:clientId', async (req, res) => {
       type: safeType,
       summary: String(summary).trim(),
       outcome: outcome ? String(outcome).trim() : '',
-    });
+    };
+
+    if (safeType === 'promesa_pago') {
+      payload.promisedAmount = Math.max(0, Number(promisedAmount || 0));
+      payload.promisedDate = promisedDate ? new Date(`${String(promisedDate).slice(0, 10)}T12:00:00`) : new Date();
+      payload.promiseStatus = 'pendiente';
+    }
+
+    if (safeType === 'pago_banco') {
+      payload.reportedAmount = Math.max(0, Number(reportedAmount || 0));
+      payload.estimatedDate = estimatedDate ? new Date(`${String(estimatedDate).slice(0, 10)}T12:00:00`) : new Date();
+      payload.paymentMethod = paymentMethod ? String(paymentMethod).trim() : 'Transferencia';
+      payload.askReceipt = Boolean(askReceipt);
+      payload.bankStatus = 'pendiente_banco';
+    }
+
+    const activity = await Activity.create(payload);
 
     let createdReminder = null;
     if (reminder && reminder.title && reminder.dueAt) {
@@ -242,6 +287,199 @@ router.delete('/reminders/:id', async (req, res) => {
     res.json({ ok: true });
   } catch {
     res.status(500).json({ error: 'No se pudo eliminar el recordatorio' });
+  }
+});
+
+// Completar una promesa de pago
+router.patch('/:id/complete-promise', requireRole('admin', 'finanzas'), async (req, res) => {
+  try {
+    const act = await Activity.findById(req.params.id);
+    if (!act || act.type !== 'promesa_pago') {
+      return res.status(404).json({ error: 'Promesa de pago no encontrada' });
+    }
+    act.promiseStatus = 'cumplida';
+    await act.save();
+    res.json({ activity: act });
+  } catch {
+    res.status(500).json({ error: 'No se pudo marcar la promesa como cumplida' });
+  }
+});
+
+// Posponer una promesa de pago (+1 día, +7 días o fecha exacta)
+router.patch('/:id/postpone-promise', requireRole('admin', 'finanzas'), async (req, res) => {
+  try {
+    const { days = 1, dueDate } = req.body || {};
+    const act = await Activity.findById(req.params.id);
+    if (!act || act.type !== 'promesa_pago') {
+      return res.status(404).json({ error: 'Promesa de pago no encontrada' });
+    }
+    if (dueDate) {
+      act.promisedDate = new Date(`${String(dueDate).slice(0, 10)}T12:00:00`);
+    } else {
+      const next = new Date();
+      next.setDate(next.getDate() + Number(days));
+      next.setHours(12, 0, 0, 0);
+      act.promisedDate = next;
+    }
+    act.promiseStatus = 'pendiente';
+    await act.save();
+    res.json({ activity: act });
+  } catch {
+    res.status(500).json({ error: 'No se pudo posponer la promesa' });
+  }
+});
+
+// Resolver pago informado pendiente de verificación bancaria (SOLO Finanzas / Admin)
+router.patch('/:id/resolve-bank', requireRole('admin', 'finanzas'), async (req, res) => {
+  try {
+    const { resolution, confirmedAmount, note } = req.body || {};
+    if (!['confirmado', 'con_diferencia', 'no_encontrado'].includes(resolution)) {
+      return res.status(400).json({ error: 'Resolución inválida' });
+    }
+
+    const act = await Activity.findById(req.params.id);
+    if (!act || act.type !== 'pago_banco') {
+      return res.status(404).json({ error: 'Verificación bancaria no encontrada' });
+    }
+    if (act.bankStatus !== 'pendiente_banco') {
+      return res.status(409).json({ error: 'Este pago ya fue resuelto anteriormente' });
+    }
+
+    const finalAmount =
+      confirmedAmount !== undefined && Number(confirmedAmount) > 0
+        ? Number(confirmedAmount)
+        : Number(act.reportedAmount || 0);
+
+    act.bankStatus = resolution;
+    if (resolution === 'confirmado') act.confirmedAmount = finalAmount;
+    if (note && String(note).trim()) {
+      act.outcome = act.outcome ? `${act.outcome} · ${String(note).trim()}` : String(note).trim();
+    }
+    await act.save();
+
+    // Si se confirma en banco, registrar el cobro automáticamente e imputar FIFO a ventas abiertas
+    if (resolution === 'confirmado' && finalAmount > 0) {
+      const methodMap = {
+        transferencia: 'transferencia',
+        efectivo: 'efectivo',
+        cheque: 'cheque',
+        tarjeta: 'tarjeta',
+      };
+      const safeMethod =
+        methodMap[String(act.paymentMethod || '').toLowerCase()] || 'transferencia';
+
+      await Payment.create({
+        client: act.client,
+        amount: finalAmount,
+        method: safeMethod,
+        reference: 'Verificado en banco',
+        date: act.estimatedDate || new Date(),
+        recordedBy: req.user._id,
+        notes: note ? String(note).trim() : act.summary,
+        reconciled: 'conciliado',
+        reconcileNote: 'Confirmado desde verificación bancaria',
+      });
+
+      let remainingToApply = finalAmount;
+      const openSales = await Sale.find({ client: act.client, status: 'aprobada' }).sort({
+        dueDate: 1,
+      });
+      for (const s of openSales) {
+        if (remainingToApply <= 0) break;
+        const owed = Math.max(0, s.total - s.paidAmount);
+        if (owed <= 0) continue;
+        const applied = Math.min(owed, remainingToApply);
+        s.paidAmount += applied;
+        if (s.paidAmount >= s.total) s.status = 'pagada';
+        await s.save();
+        remainingToApply -= applied;
+      }
+    }
+
+    res.json({ activity: act });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'No se pudo resolver la verificación bancaria' });
+  }
+});
+
+// Resumen de Hoy interactivo (filtrado por rol para campana, luces y modal)
+router.get('/today-summary', async (req, res) => {
+  try {
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    const canSeeFinance = ['admin', 'finanzas'].includes(req.user.role);
+
+    const remFilter = {
+      status: 'pendiente',
+      dueAt: { $lte: endOfToday },
+    };
+    if (req.user.role === 'vendedor') {
+      remFilter.department = 'ventas';
+      remFilter.assignedTo = req.user._id;
+    } else if (req.user.role === 'finanzas') {
+      remFilter.department = 'finanzas';
+    }
+
+    const [todayReminders, brokenPromises, pendingBankPayments, clients] = await Promise.all([
+      Reminder.find(remFilter)
+        .populate('client', 'name contactName phone')
+        .populate('assignedTo', 'name')
+        .sort({ dueAt: 1 })
+        .limit(50)
+        .lean(),
+      canSeeFinance
+        ? Activity.find({
+            type: 'promesa_pago',
+            promiseStatus: { $ne: 'cumplida' },
+            promisedDate: { $lt: startOfToday },
+          })
+            .populate('client', 'name contactName phone')
+            .sort({ promisedDate: 1 })
+            .limit(30)
+            .lean()
+        : Promise.resolve([]),
+      canSeeFinance
+        ? Activity.find({
+            type: 'pago_banco',
+            bankStatus: 'pendiente_banco',
+          })
+            .populate('client', 'name contactName phone')
+            .sort({ createdAt: -1 })
+            .limit(30)
+            .lean()
+        : Promise.resolve([]),
+      Client.find({ active: true }).lean(),
+    ]);
+
+    const enriched = await enrichClientsWithCredit(clients);
+    const nearLimitClients = enriched
+      .filter((c) => c.credit.utilizationPct >= 90)
+      .map((c) => ({
+        _id: c._id,
+        name: c.name,
+        creditLimit: c.creditLimit,
+        credit: c.credit,
+      }));
+
+    const totalCount =
+      todayReminders.length +
+      brokenPromises.length +
+      pendingBankPayments.length +
+      nearLimitClients.length;
+
+    res.json({
+      todayReminders,
+      brokenPromises,
+      pendingBankPayments,
+      nearLimitClients,
+      totalCount,
+      hasCritical: brokenPromises.length > 0 || pendingBankPayments.length > 0,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Error al cargar el Resumen de Hoy' });
   }
 });
 

@@ -1,6 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, Check, Clock, Phone, MessageSquare, MapPin, Mail, FileText, Landmark } from 'lucide-react';
-import { apiRequest, formatDate, roleLabel } from '../api/client';
+import {
+  Bell,
+  Check,
+  Clock,
+  Phone,
+  MessageSquare,
+  MapPin,
+  Mail,
+  FileText,
+  Landmark,
+  CalendarPlus,
+} from 'lucide-react';
+import { apiRequest, formatDate, formatMoney, roleLabel } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 
 const TYPE_META: Record<string, { label: string; tone: string }> = {
@@ -12,11 +23,25 @@ const TYPE_META: Record<string, { label: string; tone: string }> = {
   nota: { label: 'Nota', tone: 'badge-neutral' },
   cobranza: { label: 'Gestión de cobro', tone: 'badge-amber' },
   consulta_factura: { label: 'Duda de factura', tone: 'badge-amber' },
-  promesa_pago: { label: 'Promesa de pago', tone: 'badge-green' },
+  promesa_pago: { label: 'Promesa de pago', tone: 'badge-amber' },
+  pago_banco: { label: 'Pago informado · Banco', tone: 'badge-amber' },
+  conciliacion: { label: 'Conciliación', tone: 'badge-green' },
   venta: { label: 'Venta', tone: 'badge-amber' },
   pago: { label: 'Cobro', tone: 'badge-green' },
   credito: { label: 'Crédito', tone: 'badge-amber' },
 };
+
+function offsetDateLocal(days: number) {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T10:00`;
+}
+
+function offsetDateOnly(days: number) {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 function formatDateTime(value: string | Date) {
   const d = new Date(value);
@@ -29,7 +54,15 @@ function TypeIcon({ type }: { type: string }) {
   if (type === 'whatsapp') return <MessageSquare size={12} />;
   if (type === 'visita') return <MapPin size={12} />;
   if (type === 'email') return <Mail size={12} />;
-  if (type === 'pago' || type === 'credito' || type === 'cobranza' || type === 'consulta_factura' || type === 'promesa_pago') {
+  if (
+    type === 'pago' ||
+    type === 'credito' ||
+    type === 'cobranza' ||
+    type === 'consulta_factura' ||
+    type === 'promesa_pago' ||
+    type === 'pago_banco' ||
+    type === 'conciliacion'
+  ) {
     return <Landmark size={12} />;
   }
   return <FileText size={12} />;
@@ -38,11 +71,13 @@ function TypeIcon({ type }: { type: string }) {
 export function ClientTimeline({
   clientId,
   initialDepartment = 'ventas',
+  onFinanceChanged,
 }: {
   clientId: string;
   initialDepartment?: 'ventas' | 'finanzas';
+  onFinanceChanged?: () => void;
 }) {
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, canManageFinance } = useAuth();
   const lockedDept: 'ventas' | 'finanzas' | null =
     user?.role === 'vendedor' ? 'ventas' : user?.role === 'finanzas' ? 'finanzas' : null;
 
@@ -57,9 +92,21 @@ export function ClientTimeline({
   const [type, setType] = useState(activeDept === 'finanzas' ? 'cobranza' : 'llamada');
   const [summary, setSummary] = useState('');
   const [outcome, setOutcome] = useState('');
+
+  // Promesa de pago
+  const [promisedAmount, setPromisedAmount] = useState('');
+  const [promisedDate, setPromisedDate] = useState(offsetDateOnly(2));
+
+  // Pago informado · Verificar en banco
+  const [reportedAmount, setReportedAmount] = useState('');
+  const [estimatedDate, setEstimatedDate] = useState(offsetDateOnly(0));
+  const [paymentMethod, setPaymentMethod] = useState('Transferencia');
+  const [askReceipt, setAskReceipt] = useState(true);
+
+  // Recordatorio / Aviso
   const [addReminder, setAddReminder] = useState(false);
   const [remTitle, setRemTitle] = useState('');
-  const [remDueAt, setRemDueAt] = useState('');
+  const [remDueAt, setRemDueAt] = useState(offsetDateLocal(1));
   const [remPriority, setRemPriority] = useState<'normal' | 'alta'>('normal');
   const [saving, setSaving] = useState(false);
 
@@ -99,6 +146,12 @@ export function ClientTimeline({
           summary,
           outcome,
           department: activeDept,
+          promisedAmount: type === 'promesa_pago' ? Number(promisedAmount || 0) : undefined,
+          promisedDate: type === 'promesa_pago' ? promisedDate : undefined,
+          reportedAmount: type === 'pago_banco' ? Number(reportedAmount || 0) : undefined,
+          estimatedDate: type === 'pago_banco' ? estimatedDate : undefined,
+          paymentMethod: type === 'pago_banco' ? paymentMethod : undefined,
+          askReceipt: type === 'pago_banco' ? askReceipt : undefined,
           reminder:
             addReminder && remTitle.trim() && remDueAt
               ? { title: remTitle.trim(), dueAt: remDueAt, priority: remPriority }
@@ -107,10 +160,10 @@ export function ClientTimeline({
       });
       setSummary('');
       setOutcome('');
+      setPromisedAmount('');
+      setReportedAmount('');
       setAddReminder(false);
       setRemTitle('');
-      setRemDueAt('');
-      setRemPriority('normal');
       await load();
     } finally {
       setSaving(false);
@@ -139,12 +192,41 @@ export function ClientTimeline({
     await load();
   };
 
+  const resolveBank = async (
+    actId: string,
+    resolution: 'confirmado' | 'con_diferencia' | 'no_encontrado',
+    note?: string
+  ) => {
+    await apiRequest(`/api/activities/${actId}/resolve-bank`, {
+      method: 'PATCH',
+      body: JSON.stringify({ resolution, note }),
+    });
+    await load();
+    if (onFinanceChanged) onFinanceChanged();
+  };
+
+  const completePromise = async (actId: string) => {
+    await apiRequest(`/api/activities/${actId}/complete-promise`, { method: 'PATCH' });
+    await load();
+  };
+
+  const postponePromise = async (actId: string, days: number) => {
+    await apiRequest(`/api/activities/${actId}/postpone-promise`, {
+      method: 'PATCH',
+      body: JSON.stringify({ days }),
+    });
+    await load();
+  };
+
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+
   return (
     <div className="card">
       <div className="card-header" style={{ flexWrap: 'wrap' }}>
         <h2 className="card-title">
           {activeDept === 'finanzas'
-            ? 'Historial de Finanzas y Cobranzas'
+            ? 'Gestión de Cobranzas y Acuerdos (Finanzas)'
             : 'Historial comercial (Ventas)'}
         </h2>
         {isAdmin && (
@@ -167,7 +249,7 @@ export function ClientTimeline({
         )}
       </div>
 
-      <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <form
           onSubmit={handleSubmit}
           style={{
@@ -183,19 +265,19 @@ export function ClientTimeline({
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <select
               className="select"
-              style={{ width: 170 }}
+              style={{ width: 195 }}
               value={type}
               onChange={(e) => setType(e.target.value)}
             >
               {activeDept === 'finanzas' ? (
                 <>
                   <option value="cobranza">Gestión de cobro</option>
-                  <option value="consulta_factura">Duda de factura</option>
                   <option value="promesa_pago">Promesa de pago</option>
+                  <option value="pago_banco">Pago informado · Banco</option>
+                  <option value="consulta_factura">Duda de factura</option>
                   <option value="llamada">Llamada</option>
                   <option value="whatsapp">WhatsApp</option>
                   <option value="email">Email</option>
-                  <option value="nota">Nota interna</option>
                 </>
               ) : (
                 <>
@@ -212,7 +294,11 @@ export function ClientTimeline({
               className="input"
               style={{ flex: 1, minWidth: 180 }}
               placeholder={
-                activeDept === 'finanzas'
+                type === 'pago_banco'
+                  ? 'Ej: Cliente dice que transfirió ayer sin enviar ticket...'
+                  : type === 'promesa_pago'
+                  ? 'Ej: Promete transferir saldo de factura vencida...'
+                  : activeDept === 'finanzas'
                   ? 'Registrar contacto de cobro o consulta sobre factura...'
                   : '¿Qué hiciste o hablaste con este cliente?'
               }
@@ -222,13 +308,95 @@ export function ClientTimeline({
             />
           </div>
 
+          {type === 'promesa_pago' && (
+            <div className="form-grid">
+              <div className="form-field">
+                <label className="form-label">Monto prometido ($) *</label>
+                <input
+                  type="number"
+                  min="1"
+                  required
+                  className="input num"
+                  value={promisedAmount}
+                  onChange={(e) => setPromisedAmount(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label className="form-label">Fecha de pago prometida *</label>
+                <input
+                  type="date"
+                  required
+                  className="input num"
+                  value={promisedDate}
+                  onChange={(e) => setPromisedDate(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
+
+          {type === 'pago_banco' && (
+            <div className="form-grid">
+              <div className="form-field">
+                <label className="form-label">Monto informado ($) *</label>
+                <input
+                  type="number"
+                  min="1"
+                  required
+                  className="input num"
+                  value={reportedAmount}
+                  onChange={(e) => setReportedAmount(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label className="form-label">Fecha estimada *</label>
+                <input
+                  type="date"
+                  required
+                  className="input num"
+                  value={estimatedDate}
+                  onChange={(e) => setEstimatedDate(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label className="form-label">Medio</label>
+                <select
+                  className="select"
+                  value={paymentMethod}
+                  onChange={(e) => setPaymentMethod(e.target.value)}
+                >
+                  <option value="Transferencia">Transferencia</option>
+                  <option value="Depósito">Depósito</option>
+                  <option value="Cheque">Cheque</option>
+                  <option value="Otro">Otro</option>
+                </select>
+              </div>
+              <div className="form-field" style={{ justifyContent: 'flex-end' }}>
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    color: 'var(--ink-secondary)',
+                    cursor: 'pointer',
+                    paddingBottom: 6,
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={askReceipt}
+                    onChange={(e) => setAskReceipt(e.target.checked)}
+                  />
+                  Pedir comprobante al cliente
+                </label>
+              </div>
+            </div>
+          )}
+
           <input
             className="input"
-            placeholder={
-              activeDept === 'finanzas'
-                ? 'Acuerdo o detalle (opcional — ej: Transfiere el viernes, factura reenviada...)'
-                : 'Resultado breve (opcional — ej: Pide cotización, revisa stock...)'
-            }
+            placeholder="Observaciones o resultado (opcional)..."
             value={outcome}
             onChange={(e) => setOutcome(e.target.value)}
           />
@@ -258,7 +426,7 @@ export function ClientTimeline({
                 checked={addReminder}
                 onChange={(e) => setAddReminder(e.target.checked)}
               />
-              <Bell size={13} /> Agendar recordatorio ({activeDept === 'finanzas' ? 'Finanzas' : 'Ventas'})
+              <Bell size={13} /> Avisar / Volver a llamar
             </label>
             <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
               {saving ? 'Guardando...' : 'Guardar en historial'}
@@ -271,15 +439,36 @@ export function ClientTimeline({
                 <label className="form-label">¿Qué recordar? *</label>
                 <input
                   className="input"
-                  placeholder={
-                    activeDept === 'finanzas'
-                      ? 'Ej: Verificar transferencia prometida'
-                      : 'Ej: Llamar para confirmar orden semanal'
-                  }
+                  placeholder="Ej: Volver a llamar por confirmación de pago"
                   required={addReminder}
                   value={remTitle}
                   onChange={(e) => setRemTitle(e.target.value)}
                 />
+              </div>
+              <div className="form-field full">
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setRemDueAt(offsetDateLocal(0))}
+                  >
+                    Hoy
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setRemDueAt(offsetDateLocal(1))}
+                  >
+                    Mañana
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setRemDueAt(offsetDateLocal(7))}
+                  >
+                    +7 días (Semana próxima)
+                  </button>
+                </div>
               </div>
               <div className="form-field">
                 <label className="form-label">Fecha y hora *</label>
@@ -317,7 +506,7 @@ export function ClientTimeline({
                 letterSpacing: '0.04em',
               }}
             >
-              Recordatorios agendados ({reminders.length})
+              Avisos agendados ({reminders.length})
             </div>
             {reminders.map((r) => {
               const isLate = new Date(r.dueAt).getTime() < Date.now();
@@ -359,7 +548,6 @@ export function ClientTimeline({
                           setRescheduleId(rescheduleId === r._id ? null : r._id);
                           setRescheduleDate(new Date(r.dueAt).toISOString().slice(0, 16));
                         }}
-                        title="Elegir nueva fecha"
                       >
                         <Clock size={12} /> Fecha
                       </button>
@@ -394,19 +582,37 @@ export function ClientTimeline({
             <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Cargando historial...</div>
           ) : activities.length === 0 ? (
             <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
-              Todavía no hay anotaciones de {activeDept === 'finanzas' ? 'Finanzas' : 'Ventas'} para este cliente.
+              Todavía no hay anotaciones de {activeDept === 'finanzas' ? 'Finanzas' : 'Ventas'} para
+              este cliente.
             </div>
           ) : (
             activities.map((a) => {
               const meta = TYPE_META[a.type] || TYPE_META.nota;
+              const isBrokenPromise =
+                a.type === 'promesa_pago' &&
+                a.promiseStatus !== 'cumplida' &&
+                Boolean(a.promisedDate && new Date(a.promisedDate) < startOfToday);
+              const isPendingBank = a.type === 'pago_banco' && a.bankStatus === 'pendiente_banco';
+
               return (
                 <div
                   key={a._id}
+                  className={isBrokenPromise ? 'glow-red' : isPendingBank ? 'glow-amber' : ''}
                   style={{
                     padding: '10px 12px',
-                    border: '1px solid var(--border)',
+                    border: `1px solid ${
+                      isBrokenPromise
+                        ? 'var(--red-border)'
+                        : isPendingBank
+                        ? 'var(--amber-border)'
+                        : 'var(--border)'
+                    }`,
                     borderRadius: 6,
-                    background: '#ffffff',
+                    background: isBrokenPromise
+                      ? '#fff8f8'
+                      : isPendingBank
+                      ? '#fffdf6'
+                      : '#ffffff',
                   }}
                 >
                   <div
@@ -415,23 +621,118 @@ export function ClientTimeline({
                       alignItems: 'center',
                       justifyContent: 'space-between',
                       gap: 8,
+                      flexWrap: 'wrap',
                       marginBottom: 4,
                     }}
                   >
-                    <span className={`badge ${meta.tone}`}>
-                      <TypeIcon type={a.type} /> {meta.label}
-                    </span>
+                    <div style={{ display: 'inline-flex', gap: 5, flexWrap: 'wrap' }}>
+                      <span className={`badge ${meta.tone}`}>
+                        <TypeIcon type={a.type} /> {meta.label}
+                      </span>
+                      {isBrokenPromise && <span className="badge badge-red">Incumplida</span>}
+                      {a.type === 'promesa_pago' && a.promiseStatus === 'cumplida' && (
+                        <span className="badge badge-green">Cumplida</span>
+                      )}
+                      {isPendingBank && <span className="badge badge-amber">Pendiente de banco</span>}
+                      {a.type === 'pago_banco' && a.bankStatus === 'confirmado' && (
+                        <span className="badge badge-green">Encontrado y aplicado</span>
+                      )}
+                      {a.type === 'pago_banco' && a.bankStatus === 'con_diferencia' && (
+                        <span className="badge badge-red">Con diferencia</span>
+                      )}
+                      {a.type === 'pago_banco' && a.bankStatus === 'no_encontrado' && (
+                        <span className="badge badge-red">No encontrado</span>
+                      )}
+                    </div>
                     <span className="num" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
                       {formatDate(a.createdAt)}
                     </span>
                   </div>
-                  <div style={{ fontSize: 13, color: 'var(--ink)' }}>{a.summary}</div>
-                  {a.outcome && (
-                    <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 3 }}>
-                      Resultado: <strong>{a.outcome}</strong>
+
+                  <div style={{ fontSize: 13, color: 'var(--ink)', fontWeight: 500 }}>
+                    {a.summary}
+                  </div>
+
+                  {a.type === 'promesa_pago' && a.promisedAmount > 0 && (
+                    <div className="num" style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 3 }}>
+                      Monto prometido: <strong>{formatMoney(a.promisedAmount)}</strong> · Fecha:{' '}
+                      <strong>{formatDate(a.promisedDate)}</strong>
                     </div>
                   )}
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 4 }}>
+
+                  {a.type === 'pago_banco' && a.reportedAmount > 0 && (
+                    <div className="num" style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 3 }}>
+                      Informado: <strong>{formatMoney(a.reportedAmount)}</strong> · {a.paymentMethod}{' '}
+                      · Est.: {formatDate(a.estimatedDate)}
+                      {a.askReceipt ? ' · Pedir comprobante' : ''}
+                    </div>
+                  )}
+
+                  {a.outcome && (
+                    <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 3 }}>
+                      Obs.: <strong>{a.outcome}</strong>
+                    </div>
+                  )}
+
+                  {canManageFinance && isPendingBank && (
+                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 8 }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => resolveBank(a._id, 'confirmado')}
+                      >
+                        <Check size={12} /> Confirmar en banco
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-amber btn-sm"
+                        onClick={() =>
+                          resolveBank(a._id, 'con_diferencia', 'Diferencia contra extracto')
+                        }
+                      >
+                        Con diferencia
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        onClick={() =>
+                          resolveBank(a._id, 'no_encontrado', 'No encontrado · Pedir comprobante')
+                        }
+                      >
+                        No encontrado
+                      </button>
+                    </div>
+                  )}
+
+                  {canManageFinance &&
+                    a.type === 'promesa_pago' &&
+                    a.promiseStatus !== 'cumplida' && (
+                      <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 8 }}>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => completePromise(a._id)}
+                        >
+                          <Check size={12} /> Cumplida
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => postponePromise(a._id, 1)}
+                        >
+                          <Clock size={12} /> +1d
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => postponePromise(a._id, 7)}
+                        >
+                          <CalendarPlus size={12} /> +7d
+                        </button>
+                      </div>
+                    )}
+
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 5 }}>
                     {a.authorName} ({roleLabel(a.authorRole)})
                   </div>
                 </div>

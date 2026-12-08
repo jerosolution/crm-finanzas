@@ -8,6 +8,7 @@ import { ClientsPage } from './pages/ClientsPage';
 import { ClientDetailPage } from './pages/ClientDetailPage';
 import { SalesPage } from './pages/SalesPage';
 import { FinancePage } from './pages/FinancePage';
+import { ReconciliationPage } from './pages/ReconciliationPage';
 import { TeamPage } from './pages/TeamPage';
 
 function Protected({ children }: { children: React.ReactNode }) {
@@ -20,6 +21,13 @@ function AdminOnly({ children }: { children: React.ReactNode }) {
   const { user, isAdmin } = useAuth();
   if (!user) return <Navigate to="/login" replace />;
   if (!isAdmin) return <Navigate to="/" replace />;
+  return <Layout>{children}</Layout>;
+}
+
+function FinanceOnly({ children }: { children: React.ReactNode }) {
+  const { user, canManageFinance } = useAuth();
+  if (!user) return <Navigate to="/login" replace />;
+  if (!canManageFinance) return <Navigate to="/" replace />;
   return <Layout>{children}</Layout>;
 }
 
@@ -67,6 +75,14 @@ export function App() {
               <Protected>
                 <FinancePage />
               </Protected>
+            }
+          />
+          <Route
+            path="/conciliacion"
+            element={
+              <FinanceOnly>
+                <ReconciliationPage />
+              </FinanceOnly>
             }
           />
           <Route
