@@ -115,6 +115,7 @@ router.post('/', async (req, res) => {
       notes,
       requestApproval,
       deliveryType,
+      deliverySchedule,
       paymentCondition,
       paymentMethod,
     } = req.body || {};
@@ -170,14 +171,11 @@ router.post('/', async (req, res) => {
     const count = await Sale.countDocuments();
     const number = `V-${String(count + 1).padStart(4, '0')}`;
 
-    const safeDelivery = ['retiro_local', 'envio_propio', 'transporte_agencia', 'a_coordinar'].includes(
-      deliveryType
-    )
+    const safeDelivery = ['anticipada', 'contra_entrega'].includes(deliveryType)
       ? deliveryType
-      : 'a_coordinar';
-    const safeCondition = ['cuenta_corriente', 'contado', 'anticipada', 'contra_entrega'].includes(
-      paymentCondition
-    )
+      : 'contra_entrega';
+    const cleanDeliverySchedule = deliverySchedule ? String(deliverySchedule).trim() : '';
+    const safeCondition = ['cuenta_corriente', 'contado'].includes(paymentCondition)
       ? paymentCondition
       : 'cuenta_corriente';
     const safeMethod = ['efectivo', 'transferencia', 'cheque', 'tarjeta', 'cuenta_corriente'].includes(
@@ -206,6 +204,7 @@ router.post('/', async (req, res) => {
       dueDate: computedDue,
       status,
       deliveryType: safeDelivery,
+      deliverySchedule: cleanDeliverySchedule,
       paymentCondition: safeCondition,
       paymentMethod: safeMethod,
       creditCheckNote: blocked ? reasons.join(' · ') : 'Aprobada automáticamente dentro del límite',

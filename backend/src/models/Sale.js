@@ -28,8 +28,13 @@ const saleSchema = new mongoose.Schema(
     },
     deliveryType: {
       type: String,
-      enum: ['retiro_local', 'envio_propio', 'transporte_agencia', 'a_coordinar'],
-      default: 'a_coordinar',
+      enum: ['anticipada', 'contra_entrega', 'retiro_local', 'envio_propio', 'transporte_agencia', 'a_coordinar'],
+      default: 'contra_entrega',
+    },
+    deliverySchedule: {
+      type: String,
+      trim: true,
+      default: '',
     },
     paymentCondition: {
       type: String,

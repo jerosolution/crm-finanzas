@@ -586,14 +586,10 @@ export function ClientDetailPage() {
                       const condMap: Record<string, string> = {
                         cuenta_corriente: 'Cta. corriente',
                         contado: 'Contado',
-                        anticipada: 'Anticipada',
-                        contra_entrega: 'Contra entrega',
                       };
                       const delMap: Record<string, string> = {
-                        retiro_local: 'Retiro local',
-                        envio_propio: 'Envío propio',
-                        transporte_agencia: 'Transporte',
-                        a_coordinar: 'A coordinar',
+                        anticipada: 'Anticipada',
+                        contra_entrega: 'Contra entrega',
                       };
                       const metMap: Record<string, string> = {
                         transferencia: 'Transferencia',
@@ -611,10 +607,11 @@ export function ClientDetailPage() {
                           <td className="num">{formatDate(s.dueDate)}</td>
                           <td style={{ fontSize: 12 }}>
                             <div style={{ fontWeight: 600 }}>
-                              {condMap[s.paymentCondition || 'cuenta_corriente'] || s.paymentCondition}
+                              {delMap[s.deliveryType] || 'Contra entrega'}
+                              {s.deliverySchedule ? ` · ${s.deliverySchedule}` : ''}
                             </div>
                             <div style={{ color: 'var(--ink-muted)' }}>
-                              {delMap[s.deliveryType || 'a_coordinar'] || s.deliveryType} ·{' '}
+                              {condMap[s.paymentCondition] || 'Cta. corriente'} ·{' '}
                               {metMap[s.paymentMethod || 'transferencia'] || s.paymentMethod}
                             </div>
                           </td>

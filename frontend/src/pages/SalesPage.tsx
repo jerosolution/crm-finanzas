@@ -6,17 +6,13 @@ import { useAuth } from '../context/AuthContext';
 import { SalesAgendaPanel } from '../components/SalesAgendaPanel';
 
 const DELIVERY_LABELS: Record<string, string> = {
-  retiro_local: 'Retiro en local',
-  envio_propio: 'Envío propio',
-  transporte_agencia: 'Transporte / Agencia',
-  a_coordinar: 'A coordinar',
+  anticipada: 'Anticipada',
+  contra_entrega: 'Contra entrega',
 };
 
 const CONDITION_LABELS: Record<string, string> = {
   cuenta_corriente: 'Cuenta corriente',
   contado: 'Contado',
-  anticipada: 'Anticipada',
-  contra_entrega: 'Contra entrega',
 };
 
 const METHOD_LABELS: Record<string, string> = {
@@ -43,7 +39,8 @@ export function SalesPage() {
 
   const [clientId, setClientId] = useState(preselectedClient);
   const [items, setItems] = useState([{ description: '', quantity: 1, unitPrice: 0 }]);
-  const [deliveryType, setDeliveryType] = useState('retiro_local');
+  const [deliveryType, setDeliveryType] = useState('contra_entrega');
+  const [deliverySchedule, setDeliverySchedule] = useState('');
   const [paymentCondition, setPaymentCondition] = useState('cuenta_corriente');
   const [paymentMethod, setPaymentMethod] = useState('transferencia');
   const [notes, setNotes] = useState('');
@@ -113,6 +110,7 @@ export function SalesPage() {
             unitPrice: Number(it.unitPrice || 0),
           })),
           deliveryType,
+          deliverySchedule,
           paymentCondition,
           paymentMethod,
           notes,
@@ -122,7 +120,8 @@ export function SalesPage() {
       setShowModal(false);
       setClientId('');
       setItems([{ description: '', quantity: 1, unitPrice: 0 }]);
-      setDeliveryType('retiro_local');
+      setDeliveryType('contra_entrega');
+      setDeliverySchedule('');
       setPaymentCondition('cuenta_corriente');
       setPaymentMethod('transferencia');
       setNotes('');
@@ -288,11 +287,12 @@ export function SalesPage() {
                       </td>
                       <td style={{ fontSize: 12 }}>
                         <div style={{ fontWeight: 600 }}>
-                          {CONDITION_LABELS[s.paymentCondition] || 'Cuenta corriente'} ·{' '}
-                          {METHOD_LABELS[s.paymentMethod] || 'Transferencia'}
+                          {DELIVERY_LABELS[s.deliveryType] || 'Contra entrega'}
+                          {s.deliverySchedule ? ` · ${s.deliverySchedule}` : ''}
                         </div>
                         <div style={{ color: 'var(--ink-muted)' }}>
-                          {DELIVERY_LABELS[s.deliveryType] || 'A coordinar'}
+                          {CONDITION_LABELS[s.paymentCondition] || 'Cuenta corriente'} ·{' '}
+                          {METHOD_LABELS[s.paymentMethod] || 'Transferencia'}
                         </div>
                       </td>
                       <td>{s.seller?.name || '—'}</td>
@@ -520,7 +520,7 @@ export function SalesPage() {
                   </div>
                 </div>
 
-                <div className="form-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+                <div className="form-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
                   <div className="form-field">
                     <label className="form-label">Tipo de entrega *</label>
                     <select
@@ -528,11 +528,18 @@ export function SalesPage() {
                       value={deliveryType}
                       onChange={(e) => setDeliveryType(e.target.value)}
                     >
-                      <option value="retiro_local">Retiro en local</option>
-                      <option value="envio_propio">Envío propio / reparto</option>
-                      <option value="transporte_agencia">Transporte / Agencia</option>
-                      <option value="a_coordinar">A coordinar</option>
+                      <option value="anticipada">Anticipada</option>
+                      <option value="contra_entrega">Contra entrega</option>
                     </select>
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">Horario de entrega</label>
+                    <input
+                      className="input"
+                      placeholder="Ej: 09:00 a 13:00 / Mañana 10:30"
+                      value={deliverySchedule}
+                      onChange={(e) => setDeliverySchedule(e.target.value)}
+                    />
                   </div>
                   <div className="form-field">
                     <label className="form-label">Condición de pago *</label>
@@ -543,8 +550,6 @@ export function SalesPage() {
                     >
                       <option value="cuenta_corriente">Cuenta corriente (plazo)</option>
                       <option value="contado">Contado</option>
-                      <option value="anticipada">Anticipada</option>
-                      <option value="contra_entrega">Contra entrega</option>
                     </select>
                   </div>
                   <div className="form-field">
