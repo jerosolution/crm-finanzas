@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, ShieldAlert, ShieldCheck, AlertTriangle, DollarSign } from 'lucide-react';
+import { ArrowLeft, ShieldAlert, ShieldCheck, AlertTriangle, DollarSign, FilePlus2, X } from 'lucide-react';
 import { apiRequest, formatDate, formatMoney } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { CreditBar } from '../components/CreditBadge';
@@ -8,10 +8,13 @@ import { ClientTimeline } from '../components/ClientTimeline';
 
 export function ClientDetailPage() {
   const { id } = useParams();
-  const { canManageFinance } = useAuth();
+  const { user, canManageFinance } = useAuth();
+  const isFinanceRole = user?.role === 'finanzas';
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'ventas' | 'pagos' | 'conciliacion'>('ventas');
+  const [tab, setTab] = useState<'incidencias' | 'ventas' | 'pagos' | 'conciliacion'>(
+    isFinanceRole ? 'incidencias' : 'ventas'
+  );
   const [recStatus, setRecStatus] = useState('conciliado');
   const [recBalance, setRecBalance] = useState('');
   const [recNotes, setRecNotes] = useState('');
@@ -37,6 +40,18 @@ export function ClientDetailPage() {
     notes: '',
   });
   const [savingPay, setSavingPay] = useState(false);
+
+  // Modal cargar factura manual (Finanzas)
+  const [showManualInvoice, setShowManualInvoice] = useState(false);
+  const [invoiceForm, setInvoiceForm] = useState({
+    number: '',
+    amount: '',
+    issueDate: new Date().toISOString().slice(0, 10),
+    dueDate: '',
+    notes: '',
+  });
+  const [invoiceError, setInvoiceError] = useState('');
+  const [savingInvoice, setSavingInvoice] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -111,6 +126,38 @@ export function ClientDetailPage() {
     }
   };
 
+  const handleCreateManualInvoice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setInvoiceError('');
+    setSavingInvoice(true);
+    try {
+      await apiRequest('/api/sales/manual-invoice', {
+        method: 'POST',
+        body: JSON.stringify({
+          clientId: id,
+          number: invoiceForm.number.trim(),
+          amount: Number(invoiceForm.amount),
+          issueDate: invoiceForm.issueDate || undefined,
+          dueDate: invoiceForm.dueDate || undefined,
+          notes: invoiceForm.notes.trim(),
+        }),
+      });
+      setShowManualInvoice(false);
+      setInvoiceForm({
+        number: '',
+        amount: '',
+        issueDate: new Date().toISOString().slice(0, 10),
+        dueDate: '',
+        notes: '',
+      });
+      await load();
+    } catch (err: any) {
+      setInvoiceError(err?.message || 'No se pudo cargar la factura');
+    } finally {
+      setSavingInvoice(false);
+    }
+  };
+
   const handleSaveReconciliation = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingRec(true);
@@ -175,19 +222,45 @@ export function ClientDetailPage() {
             {client.city ? `· ${client.city}` : ''}
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {canManageFinance && isFinanceRole && (
+            <button
+              className="btn btn-secondary"
+              onClick={() => {
+                const terms = Number(client.paymentTermsDays || 30);
+                const d = new Date();
+                d.setDate(d.getDate() + terms);
+                setInvoiceError('');
+                setInvoiceForm({
+                  number: '',
+                  amount: '',
+                  issueDate: new Date().toISOString().slice(0, 10),
+                  dueDate: d.toISOString().slice(0, 10),
+                  notes: '',
+                });
+                setShowManualInvoice(true);
+              }}
+            >
+              <FilePlus2 size={15} /> Cargar factura manual
+            </button>
+          )}
           {canManageFinance && (
-            <button className="btn btn-secondary" onClick={() => setShowPay(true)}>
+            <button
+              className={`btn ${isFinanceRole ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setShowPay(true)}
+            >
               <DollarSign size={15} /> Registrar cobro
             </button>
           )}
-          <Link to={`/ventas?cliente=${client._id}`} className="btn btn-primary">
-            Cargar venta
-          </Link>
+          {!isFinanceRole && (
+            <Link to={`/ventas?cliente=${client._id}`} className="btn btn-primary">
+              Cargar venta
+            </Link>
+          )}
         </div>
       </div>
 
-      {/* Semáforo de crédito prominente para Ventas */}
+      {/* Semáforo de crédito */}
       <div className={`banner ${bannerClass}`}>
         <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
           <div style={{ marginTop: 2 }}>
@@ -201,7 +274,13 @@ export function ClientDetailPage() {
           </div>
           <div>
             <div style={{ fontWeight: 700, fontSize: 15 }}>
-              {credit.status === 'bloqueado'
+              {isFinanceRole
+                ? credit.status === 'bloqueado'
+                  ? 'CUENTA BLOQUEADA — Deuda vencida o límite superado'
+                  : credit.status === 'alerta'
+                  ? 'CUENTA EN ALERTA — Revisar cupo o vencimientos'
+                  : 'CUENTA HABILITADA'
+                : credit.status === 'bloqueado'
                 ? 'VENTA BLOQUEADA — No habilitado para vender en cuenta corriente'
                 : credit.status === 'alerta'
                 ? 'HABILITADO CON PRECAUCIÓN — Revisar cupo o vencimientos'
@@ -360,26 +439,35 @@ export function ClientDetailPage() {
             </div>
           </div>
 
-          <ClientTimeline clientId={client._id} onFinanceChanged={load} />
+          {!isFinanceRole && <ClientTimeline clientId={client._id} onFinanceChanged={load} />}
         </div>
 
-        {/* Columna derecha: Ventas y Pagos */}
+        {/* Columna derecha: Incidencias / Ventas y Cobros */}
         <div className="card">
           <div className="card-header">
             <div className="filter-pills">
+              {isFinanceRole && (
+                <button
+                  type="button"
+                  className={`filter-pill ${tab === 'incidencias' ? 'active' : ''}`}
+                  onClick={() => setTab('incidencias')}
+                >
+                  Incidencias y llamadas
+                </button>
+              )}
               <button
                 type="button"
                 className={`filter-pill ${tab === 'ventas' ? 'active' : ''}`}
                 onClick={() => setTab('ventas')}
               >
-                Ventas y comprobantes ({sales.length})
+                {isFinanceRole ? `Facturas (${sales.length})` : `Ventas y comprobantes (${sales.length})`}
               </button>
               <button
                 type="button"
                 className={`filter-pill ${tab === 'pagos' ? 'active' : ''}`}
                 onClick={() => setTab('pagos')}
               >
-                Pagos registrados ({payments.length})
+                {isFinanceRole ? `Cobros registrados (${payments.length})` : `Pagos registrados (${payments.length})`}
               </button>
               {canManageFinance && (
                 <button
@@ -394,7 +482,15 @@ export function ClientDetailPage() {
           </div>
 
           <div className="table-wrap">
-            {tab === 'conciliacion' && canManageFinance ? (
+            {tab === 'incidencias' && isFinanceRole ? (
+              <div style={{ padding: 12 }}>
+                <ClientTimeline
+                  clientId={client._id}
+                  initialDepartment="finanzas"
+                  onFinanceChanged={load}
+                />
+              </div>
+            ) : tab === 'conciliacion' && canManageFinance ? (
               <div className="card-body">
                 <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
                   <div className="kpi-card">
@@ -478,6 +574,7 @@ export function ClientDetailPage() {
                       <th>Comp.</th>
                       <th>Emisión</th>
                       <th>Vencimiento</th>
+                      <th>Entrega / Pago</th>
                       <th>Estado</th>
                       <th className="text-right">Total</th>
                       <th className="text-right">Saldo</th>
@@ -486,6 +583,25 @@ export function ClientDetailPage() {
                   <tbody>
                     {sales.map((s: any) => {
                       const remaining = Math.max(0, s.total - (s.paidAmount || 0));
+                      const condMap: Record<string, string> = {
+                        cuenta_corriente: 'Cta. corriente',
+                        contado: 'Contado',
+                        anticipada: 'Anticipada',
+                        contra_entrega: 'Contra entrega',
+                      };
+                      const delMap: Record<string, string> = {
+                        retiro_local: 'Retiro local',
+                        envio_propio: 'Envío propio',
+                        transporte_agencia: 'Transporte',
+                        a_coordinar: 'A coordinar',
+                      };
+                      const metMap: Record<string, string> = {
+                        transferencia: 'Transferencia',
+                        efectivo: 'Efectivo',
+                        cheque: 'Cheque',
+                        tarjeta: 'Tarjeta',
+                        cuenta_corriente: 'Cta. cte.',
+                      };
                       return (
                         <tr key={s._id}>
                           <td className="num" style={{ fontWeight: 600 }}>
@@ -493,6 +609,15 @@ export function ClientDetailPage() {
                           </td>
                           <td className="num">{formatDate(s.issueDate)}</td>
                           <td className="num">{formatDate(s.dueDate)}</td>
+                          <td style={{ fontSize: 12 }}>
+                            <div style={{ fontWeight: 600 }}>
+                              {condMap[s.paymentCondition || 'cuenta_corriente'] || s.paymentCondition}
+                            </div>
+                            <div style={{ color: 'var(--ink-muted)' }}>
+                              {delMap[s.deliveryType || 'a_coordinar'] || s.deliveryType} ·{' '}
+                              {metMap[s.paymentMethod || 'transferencia'] || s.paymentMethod}
+                            </div>
+                          </td>
                           <td>
                             {s.status === 'pagada' && (
                               <span className="badge badge-green">Pagada</span>
@@ -585,16 +710,16 @@ export function ClientDetailPage() {
                     </select>
                   </div>
                   <div className="form-field full">
-                    <label className="form-label">Imputar a comprobante (opcional)</label>
+                    <label className="form-label">Asociar a factura (opcional)</label>
                     <select
                       className="select"
                       value={payForm.saleId}
                       onChange={(e) => setPayForm({ ...payForm, saleId: e.target.value })}
                     >
-                      <option value="">Automático (comprobantes más antiguos primero)</option>
+                      <option value="">Automático (facturas más antiguas primero)</option>
                       {openSales.map((s: any) => (
                         <option key={s._id} value={s._id}>
-                          {s.number} — Saldo {formatMoney(s.total - (s.paidAmount || 0))} (vence{' '}
+                          Factura {s.number} — Saldo {formatMoney(s.total - (s.paidAmount || 0))} (vence{' '}
                           {formatDate(s.dueDate)})
                         </option>
                       ))}
@@ -624,6 +749,95 @@ export function ClientDetailPage() {
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={savingPay}>
                   {savingPay ? 'Registrando...' : 'Confirmar cobro'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showManualInvoice && (
+        <div className="modal-backdrop" onClick={() => setShowManualInvoice(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="modal-title">Cargar factura manual — {client.name}</h3>
+              <button
+                type="button"
+                className="btn-icon"
+                onClick={() => setShowManualInvoice(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleCreateManualInvoice}>
+              <div className="modal-body">
+                {invoiceError && (
+                  <div className="banner banner-red" style={{ marginBottom: 12, padding: '8px 12px' }}>
+                    {invoiceError}
+                  </div>
+                )}
+                <div className="form-grid">
+                  <div className="form-field">
+                    <label className="form-label">Nº de factura *</label>
+                    <input
+                      className="input num"
+                      required
+                      placeholder="Ej: A-001234"
+                      value={invoiceForm.number}
+                      onChange={(e) => setInvoiceForm({ ...invoiceForm, number: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">Monto total ($) *</label>
+                    <input
+                      type="number"
+                      min="1"
+                      required
+                      className="input num"
+                      placeholder="Ej: 45000"
+                      value={invoiceForm.amount}
+                      onChange={(e) => setInvoiceForm({ ...invoiceForm, amount: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">Fecha de emisión</label>
+                    <input
+                      type="date"
+                      className="input num"
+                      value={invoiceForm.issueDate}
+                      onChange={(e) => setInvoiceForm({ ...invoiceForm, issueDate: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">Fecha de vencimiento</label>
+                    <input
+                      type="date"
+                      className="input num"
+                      value={invoiceForm.dueDate}
+                      onChange={(e) => setInvoiceForm({ ...invoiceForm, dueDate: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-field full">
+                    <label className="form-label">Observaciones (opcional)</label>
+                    <input
+                      className="input"
+                      placeholder="Ej: Saldo pendiente cuenta corriente"
+                      value={invoiceForm.notes}
+                      onChange={(e) => setInvoiceForm({ ...invoiceForm, notes: e.target.value })}
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setShowManualInvoice(false)}
+                >
+                  Cancelar
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={savingInvoice}>
+                  {savingInvoice ? 'Guardando...' : 'Guardar factura'}
                 </button>
               </div>
             </form>

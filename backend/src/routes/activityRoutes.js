@@ -483,4 +483,43 @@ router.get('/today-summary', async (req, res) => {
   }
 });
 
+// Feed global de incidencias, llamadas y gestiones (para Finanzas / Admin)
+router.get('/feed', async (req, res) => {
+  try {
+    const department = resolveDepartment(req.user, req.query.department || 'finanzas');
+    const { type, q } = req.query;
+    const filter = { department };
+    if (type && type !== 'all') {
+      filter.type = String(type);
+    }
+
+    const activities = await Activity.find(filter)
+      .populate('client', 'name taxId phone contactName city')
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .lean();
+
+    const term = String(q || '').trim().toLowerCase();
+    const filtered = term
+      ? activities.filter((a) => {
+          const clientName = String(a.client?.name || '').toLowerCase();
+          const summary = String(a.summary || '').toLowerCase();
+          const outcome = String(a.outcome || '').toLowerCase();
+          const author = String(a.authorName || '').toLowerCase();
+          return (
+            clientName.includes(term) ||
+            summary.includes(term) ||
+            outcome.includes(term) ||
+            author.includes(term)
+          );
+        })
+      : activities;
+
+    res.json({ activities: filtered, department });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'No se pudo cargar el registro de incidencias' });
+  }
+});
+
 export default router;

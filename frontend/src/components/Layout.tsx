@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   Users,
   ShoppingBag,
+  PhoneCall,
   Landmark,
   Scale,
   UserCog,
@@ -31,6 +32,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/': 'Resumen general',
   '/clientes': 'Clientes y límites',
   '/ventas': 'Ventas y comprobantes',
+  '/incidencias': 'Incidencias y llamadas',
   '/finanzas': 'Finanzas, vencimientos y personal',
   '/conciliacion': 'Conciliación bancaria y de cuentas',
   '/equipo': 'Equipo y puestos',
@@ -185,7 +187,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
           <div className="brand-mark">TA</div>
           <div>
             <div className="brand-name">Telsoft Agenda</div>
-            <div className="brand-sub">Ventas &amp; Finanzas</div>
+            <div className="brand-sub">
+              {user?.role === 'finanzas' ? 'Cobranzas & Finanzas' : 'Ventas & Finanzas'}
+            </div>
           </div>
         </div>
 
@@ -202,13 +206,24 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <Users size={17} />
             Clientes y límites
           </NavLink>
-          <NavLink
-            to="/ventas"
-            className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-          >
-            <ShoppingBag size={17} />
-            Ventas y comprobantes
-          </NavLink>
+          {user?.role !== 'finanzas' && (
+            <NavLink
+              to="/ventas"
+              className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+            >
+              <ShoppingBag size={17} />
+              Ventas y comprobantes
+            </NavLink>
+          )}
+          {canManageFinance && (
+            <NavLink
+              to="/incidencias"
+              className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+            >
+              <PhoneCall size={17} />
+              Incidencias y llamadas
+            </NavLink>
+          )}
 
           <div className="nav-section-label">Control financiero</div>
           <NavLink

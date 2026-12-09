@@ -5,6 +5,28 @@ import { apiRequest, formatDate, formatMoney } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { SalesAgendaPanel } from '../components/SalesAgendaPanel';
 
+const DELIVERY_LABELS: Record<string, string> = {
+  retiro_local: 'Retiro en local',
+  envio_propio: 'Envío propio',
+  transporte_agencia: 'Transporte / Agencia',
+  a_coordinar: 'A coordinar',
+};
+
+const CONDITION_LABELS: Record<string, string> = {
+  cuenta_corriente: 'Cuenta corriente',
+  contado: 'Contado',
+  anticipada: 'Anticipada',
+  contra_entrega: 'Contra entrega',
+};
+
+const METHOD_LABELS: Record<string, string> = {
+  efectivo: 'Efectivo',
+  transferencia: 'Transferencia',
+  cheque: 'Cheque',
+  tarjeta: 'Tarjeta',
+  cuenta_corriente: 'Cuenta corriente',
+};
+
 export function SalesPage() {
   const { canManageFinance } = useAuth();
   const [searchParams] = useSearchParams();
@@ -21,6 +43,9 @@ export function SalesPage() {
 
   const [clientId, setClientId] = useState(preselectedClient);
   const [items, setItems] = useState([{ description: '', quantity: 1, unitPrice: 0 }]);
+  const [deliveryType, setDeliveryType] = useState('retiro_local');
+  const [paymentCondition, setPaymentCondition] = useState('cuenta_corriente');
+  const [paymentMethod, setPaymentMethod] = useState('transferencia');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -87,6 +112,9 @@ export function SalesPage() {
             quantity: Number(it.quantity || 1),
             unitPrice: Number(it.unitPrice || 0),
           })),
+          deliveryType,
+          paymentCondition,
+          paymentMethod,
           notes,
           requestApproval,
         }),
@@ -94,6 +122,9 @@ export function SalesPage() {
       setShowModal(false);
       setClientId('');
       setItems([{ description: '', quantity: 1, unitPrice: 0 }]);
+      setDeliveryType('retiro_local');
+      setPaymentCondition('cuenta_corriente');
+      setPaymentMethod('transferencia');
       setNotes('');
       await load();
     } catch (err: any) {
@@ -218,8 +249,8 @@ export function SalesPage() {
                 <tr>
                   <th>Comprobante</th>
                   <th>Cliente</th>
+                  <th>Entrega / Pago</th>
                   <th>Vendedor</th>
-                  <th>Emisión</th>
                   <th>Vencimiento</th>
                   <th>Estado</th>
                   <th className="text-right">Total</th>
@@ -243,6 +274,9 @@ export function SalesPage() {
                     <tr key={s._id}>
                       <td className="num" style={{ fontWeight: 600 }}>
                         {s.number}
+                        <div style={{ fontSize: 11, color: 'var(--ink-muted)', fontWeight: 400 }}>
+                          {formatDate(s.issueDate)}
+                        </div>
                       </td>
                       <td>
                         <Link
@@ -252,8 +286,16 @@ export function SalesPage() {
                           {s.client?.name}
                         </Link>
                       </td>
+                      <td style={{ fontSize: 12 }}>
+                        <div style={{ fontWeight: 600 }}>
+                          {CONDITION_LABELS[s.paymentCondition] || 'Cuenta corriente'} ·{' '}
+                          {METHOD_LABELS[s.paymentMethod] || 'Transferencia'}
+                        </div>
+                        <div style={{ color: 'var(--ink-muted)' }}>
+                          {DELIVERY_LABELS[s.deliveryType] || 'A coordinar'}
+                        </div>
+                      </td>
                       <td>{s.seller?.name || '—'}</td>
-                      <td className="num">{formatDate(s.issueDate)}</td>
                       <td className="num">{formatDate(s.dueDate)}</td>
                       <td>
                         {s.status === 'aprobada' && (
@@ -365,15 +407,25 @@ export function SalesPage() {
                         Deuda con esta venta: <strong>{formatMoney(projectedDebt)}</strong>
                       </span>
                       <span>
-                        Plazo de Finanzas:{' '}
-                        <strong>{selectedClient.paymentTermsDays ?? 30} días</strong> (vence el{' '}
-                        {formatDate(
-                          new Date(
-                            Date.now() +
-                              Number(selectedClient.paymentTermsDays ?? 30) * 24 * 60 * 60 * 1000
-                          )
+                        {paymentCondition === 'cuenta_corriente' ? (
+                          <>
+                            Plazo de Finanzas:{' '}
+                            <strong>{selectedClient.paymentTermsDays ?? 30} días</strong> (vence el{' '}
+                            {formatDate(
+                              new Date(
+                                Date.now() +
+                                  Number(selectedClient.paymentTermsDays ?? 30) * 24 * 60 * 60 * 1000
+                              )
+                            )}
+                            )
+                          </>
+                        ) : (
+                          <>
+                            Condición:{' '}
+                            <strong>{CONDITION_LABELS[paymentCondition] || paymentCondition}</strong>{' '}
+                            (vence hoy)
+                          </>
                         )}
-                        )
                       </span>
                     </div>
                     {selectedClient.credit.reasons.length > 0 && (
@@ -465,6 +517,49 @@ export function SalesPage() {
                     }}
                   >
                     Total de la venta: {formatMoney(saleTotal)}
+                  </div>
+                </div>
+
+                <div className="form-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+                  <div className="form-field">
+                    <label className="form-label">Tipo de entrega *</label>
+                    <select
+                      className="select"
+                      value={deliveryType}
+                      onChange={(e) => setDeliveryType(e.target.value)}
+                    >
+                      <option value="retiro_local">Retiro en local</option>
+                      <option value="envio_propio">Envío propio / reparto</option>
+                      <option value="transporte_agencia">Transporte / Agencia</option>
+                      <option value="a_coordinar">A coordinar</option>
+                    </select>
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">Condición de pago *</label>
+                    <select
+                      className="select"
+                      value={paymentCondition}
+                      onChange={(e) => setPaymentCondition(e.target.value)}
+                    >
+                      <option value="cuenta_corriente">Cuenta corriente (plazo)</option>
+                      <option value="contado">Contado</option>
+                      <option value="anticipada">Anticipada</option>
+                      <option value="contra_entrega">Contra entrega</option>
+                    </select>
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">Forma de pago *</label>
+                    <select
+                      className="select"
+                      value={paymentMethod}
+                      onChange={(e) => setPaymentMethod(e.target.value)}
+                    >
+                      <option value="transferencia">Transferencia</option>
+                      <option value="efectivo">Efectivo</option>
+                      <option value="cheque">Cheque</option>
+                      <option value="tarjeta">Tarjeta</option>
+                      <option value="cuenta_corriente">Cuenta corriente</option>
+                    </select>
                   </div>
                 </div>
 

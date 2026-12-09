@@ -26,6 +26,21 @@ const saleSchema = new mongoose.Schema(
       default: 'aprobada',
       index: true,
     },
+    deliveryType: {
+      type: String,
+      enum: ['retiro_local', 'envio_propio', 'transporte_agencia', 'a_coordinar'],
+      default: 'a_coordinar',
+    },
+    paymentCondition: {
+      type: String,
+      enum: ['cuenta_corriente', 'contado', 'anticipada', 'contra_entrega'],
+      default: 'cuenta_corriente',
+    },
+    paymentMethod: {
+      type: String,
+      enum: ['efectivo', 'transferencia', 'cheque', 'tarjeta', 'cuenta_corriente'],
+      default: 'transferencia',
+    },
     creditCheckNote: { type: String, default: '' },
     notes: { type: String, trim: true, default: '' },
     approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },

@@ -6,7 +6,8 @@ import { useAuth } from '../context/AuthContext';
 import { CreditBadge, CreditBar } from '../components/CreditBadge';
 
 export function DashboardPage() {
-  const { canManageFinance } = useAuth();
+  const { user, canManageFinance } = useAuth();
+  const isFinanceRole = user?.role === 'finanzas';
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -57,9 +58,15 @@ export function DashboardPage() {
           <Link to="/clientes" className="btn btn-secondary">
             Ver clientes
           </Link>
-          <Link to="/ventas" className="btn btn-primary">
-            Nueva venta
-          </Link>
+          {isFinanceRole ? (
+            <Link to="/incidencias" className="btn btn-primary">
+              Incidencias y cobros
+            </Link>
+          ) : (
+            <Link to="/ventas" className="btn btn-primary">
+              Nueva venta
+            </Link>
+          )}
         </div>
       </div>
 

@@ -7,6 +7,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { ClientsPage } from './pages/ClientsPage';
 import { ClientDetailPage } from './pages/ClientDetailPage';
 import { SalesPage } from './pages/SalesPage';
+import { IncidentsPage } from './pages/IncidentsPage';
 import { FinancePage } from './pages/FinancePage';
 import { ReconciliationPage } from './pages/ReconciliationPage';
 import { TeamPage } from './pages/TeamPage';
@@ -28,6 +29,13 @@ function FinanceOnly({ children }: { children: React.ReactNode }) {
   const { user, canManageFinance } = useAuth();
   if (!user) return <Navigate to="/login" replace />;
   if (!canManageFinance) return <Navigate to="/" replace />;
+  return <Layout>{children}</Layout>;
+}
+
+function SalesAllowed({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
+  if (!user) return <Navigate to="/login" replace />;
+  if (user.role === 'finanzas') return <Navigate to="/incidencias" replace />;
   return <Layout>{children}</Layout>;
 }
 
@@ -64,9 +72,17 @@ export function App() {
           <Route
             path="/ventas"
             element={
-              <Protected>
+              <SalesAllowed>
                 <SalesPage />
-              </Protected>
+              </SalesAllowed>
+            }
+          />
+          <Route
+            path="/incidencias"
+            element={
+              <FinanceOnly>
+                <IncidentsPage />
+              </FinanceOnly>
             }
           />
           <Route

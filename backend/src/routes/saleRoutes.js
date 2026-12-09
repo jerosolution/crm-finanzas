@@ -29,10 +29,95 @@ router.get('/', async (req, res) => {
   }
 });
 
+// Registrar factura manual para cobranzas (Finanzas / Admin — sin detalle de artículos)
+router.post('/manual-invoice', requireRole('admin', 'finanzas'), async (req, res) => {
+  try {
+    const { clientId, number, amount, issueDate, dueDate, notes } = req.body || {};
+    const cleanNumber = String(number || '').trim();
+    const total = Number(amount);
+
+    if (!clientId || !cleanNumber || !total || total <= 0) {
+      return res
+        .status(400)
+        .json({ error: 'Indica cliente, número de factura y un monto mayor a 0' });
+    }
+
+    const client = await Client.findById(clientId).lean();
+    if (!client) return res.status(404).json({ error: 'Cliente no encontrado' });
+
+    const existing = await Sale.findOne({ number: cleanNumber }).lean();
+    if (existing) {
+      return res
+        .status(409)
+        .json({ error: `Ya existe una factura registrada con el número ${cleanNumber}` });
+    }
+
+    const issue = issueDate ? new Date(`${String(issueDate).slice(0, 10)}T12:00:00`) : new Date();
+    const computedDue = dueDate
+      ? new Date(`${String(dueDate).slice(0, 10)}T12:00:00`)
+      : new Date(issue.getTime() + Number(client.paymentTermsDays || 30) * 24 * 60 * 60 * 1000);
+
+    const cleanNotes = notes ? String(notes).trim() : '';
+
+    const sale = await Sale.create({
+      number: cleanNumber,
+      client: client._id,
+      seller: req.user._id,
+      items: [
+        {
+          description: cleanNotes || `Factura manual ${cleanNumber}`,
+          quantity: 1,
+          unitPrice: total,
+          subtotal: total,
+        },
+      ],
+      total,
+      paidAmount: 0,
+      issueDate: issue,
+      dueDate: computedDue,
+      status: 'aprobada',
+      creditCheckNote: 'Factura cargada manualmente por Finanzas',
+      notes: cleanNotes,
+      approvedBy: req.user._id,
+      approvedAt: new Date(),
+    });
+
+    await Activity.create({
+      client: client._id,
+      author: req.user._id,
+      authorName: req.user.name,
+      authorRole: req.user.role,
+      department: 'finanzas',
+      type: 'venta',
+      summary: `Factura ${cleanNumber} cargada manualmente por $${total.toLocaleString('es-AR')}`,
+      outcome: cleanNotes,
+    });
+
+    const populated = await Sale.findById(sale._id)
+      .populate('client', 'name taxId')
+      .populate('seller', 'name')
+      .lean();
+
+    res.status(201).json({ sale: populated });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'No se pudo cargar la factura manual' });
+  }
+});
+
 // Registrar nueva venta con validación automática contra límite de deuda y vencimientos
 router.post('/', async (req, res) => {
   try {
-    const { clientId, items, dueDate, notes, requestApproval } = req.body || {};
+    const {
+      clientId,
+      items,
+      dueDate,
+      notes,
+      requestApproval,
+      deliveryType,
+      paymentCondition,
+      paymentMethod,
+    } = req.body || {};
 
     if (!clientId || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ error: 'Selecciona un cliente y al menos un ítem' });
@@ -85,10 +170,28 @@ router.post('/', async (req, res) => {
     const count = await Sale.countDocuments();
     const number = `V-${String(count + 1).padStart(4, '0')}`;
 
+    const safeDelivery = ['retiro_local', 'envio_propio', 'transporte_agencia', 'a_coordinar'].includes(
+      deliveryType
+    )
+      ? deliveryType
+      : 'a_coordinar';
+    const safeCondition = ['cuenta_corriente', 'contado', 'anticipada', 'contra_entrega'].includes(
+      paymentCondition
+    )
+      ? paymentCondition
+      : 'cuenta_corriente';
+    const safeMethod = ['efectivo', 'transferencia', 'cheque', 'tarjeta', 'cuenta_corriente'].includes(
+      paymentMethod
+    )
+      ? paymentMethod
+      : 'transferencia';
+
     const issue = new Date();
     const computedDue = dueDate
       ? new Date(dueDate)
-      : new Date(issue.getTime() + Number(client.paymentTermsDays || 30) * 24 * 60 * 60 * 1000);
+      : safeCondition === 'cuenta_corriente'
+      ? new Date(issue.getTime() + Number(client.paymentTermsDays || 30) * 24 * 60 * 60 * 1000)
+      : issue;
 
     const status = blocked ? 'pendiente_aprobacion' : 'aprobada';
 
@@ -102,6 +205,9 @@ router.post('/', async (req, res) => {
       issueDate: issue,
       dueDate: computedDue,
       status,
+      deliveryType: safeDelivery,
+      paymentCondition: safeCondition,
+      paymentMethod: safeMethod,
       creditCheckNote: blocked ? reasons.join(' · ') : 'Aprobada automáticamente dentro del límite',
       notes: notes ? String(notes).trim() : '',
       approvedBy: status === 'aprobada' ? req.user._id : null,
