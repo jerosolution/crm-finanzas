@@ -10,6 +10,8 @@ import {
   Pencil,
   UserX,
   UserCheck,
+  Download,
+  Printer,
   X,
 } from 'lucide-react';
 import { apiRequest, formatDate, formatMoney } from '../api/client';
@@ -23,9 +25,16 @@ export function ClientDetailPage() {
   const isFinanceRole = user?.role === 'finanzas';
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'incidencias' | 'ventas' | 'pagos' | 'conciliacion'>(
+  const [tab, setTab] = useState<'incidencias' | 'ventas' | 'estado_cuenta' | 'pagos' | 'conciliacion'>(
     isFinanceRole ? 'incidencias' : 'ventas'
   );
+  // Filtros de Estado de cuenta
+  const [stmtDateField, setStmtDateField] = useState<'issueDate' | 'dueDate'>('issueDate');
+  const [stmtFrom, setStmtFrom] = useState('');
+  const [stmtTo, setStmtTo] = useState('');
+  const [stmtStatus, setStmtStatus] = useState<
+    'todas' | 'pendientes' | 'vencidas' | 'pagadas' | 'pendiente_aprobacion' | 'rechazadas'
+  >('todas');
   const [recStatus, setRecStatus] = useState('conciliado');
   const [recBalance, setRecBalance] = useState('');
   const [recNotes, setRecNotes] = useState('');
@@ -275,6 +284,167 @@ export function ClientDetailPage() {
       : 'banner-green';
 
   const openSales = sales.filter((s: any) => s.status === 'aprobada' && s.total > s.paidAmount);
+
+  // Estado de cuenta filtrado por fecha y estado de factura
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+
+  const toDateKey = (val: any) => {
+    if (!val) return '';
+    const d = new Date(val);
+    if (Number.isNaN(d.getTime())) return '';
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+      d.getDate()
+    ).padStart(2, '0')}`;
+  };
+
+  const statementRowsBase = [...sales]
+    .sort((a: any, b: any) => {
+      const da = new Date(a[stmtDateField] || a.issueDate).getTime();
+      const db = new Date(b[stmtDateField] || b.issueDate).getTime();
+      return da - db;
+    })
+    .filter((s: any) => {
+      const dateKey = toDateKey(s[stmtDateField] || s.issueDate);
+      if (stmtFrom && dateKey < stmtFrom) return false;
+      if (stmtTo && dateKey > stmtTo) return false;
+      const rem = s.status === 'rechazada' ? 0 : Math.max(0, s.total - (s.paidAmount || 0));
+      const overdue = s.status === 'aprobada' && rem > 0 && new Date(s.dueDate) < todayStart;
+      if (stmtStatus === 'pendientes') return s.status === 'aprobada' && rem > 0;
+      if (stmtStatus === 'vencidas') return overdue;
+      if (stmtStatus === 'pagadas') return s.status === 'pagada' || (s.status === 'aprobada' && rem === 0);
+      if (stmtStatus === 'pendiente_aprobacion') return s.status === 'pendiente_aprobacion';
+      if (stmtStatus === 'rechazadas') return s.status === 'rechazada';
+      return true;
+    });
+
+  let runningAcc = 0;
+  const statementRows = statementRowsBase.map((s: any) => {
+    const paid = s.status === 'rechazada' ? 0 : Number(s.paidAmount || 0);
+    const total = s.status === 'rechazada' ? 0 : Number(s.total || 0);
+    const remaining = Math.max(0, total - paid);
+    const isOverdue = s.status === 'aprobada' && remaining > 0 && new Date(s.dueDate) < todayStart;
+    if (s.status !== 'rechazada') {
+      runningAcc += remaining;
+    }
+    const statusLabel =
+      s.status === 'pagada'
+        ? 'Pagada'
+        : isOverdue
+        ? 'Vencida'
+        : s.status === 'aprobada'
+        ? 'Pendiente'
+        : s.status === 'pendiente_aprobacion'
+        ? 'Esperando Finanzas'
+        : 'Rechazada';
+    return { ...s, paid, remaining, isOverdue, statusLabel, runningBalance: runningAcc };
+  });
+
+  const stmtTotals = statementRows.reduce(
+    (acc, r) => {
+      if (r.status === 'rechazada') return acc;
+      acc.billed += Number(r.total || 0);
+      acc.paid += r.paid;
+      acc.pending += r.remaining;
+      if (r.isOverdue) acc.overdue += r.remaining;
+      return acc;
+    },
+    { billed: 0, paid: 0, pending: 0, overdue: 0 }
+  );
+
+  const handleExportStatementCsv = () => {
+    const header = ['Comprobante', 'Emision', 'Vencimiento', 'Estado', 'Total', 'Pagado', 'Saldo', 'Saldo Acumulado'];
+    const lines = [
+      header.join(';'),
+      ...statementRows.map((r) =>
+        [
+          r.number,
+          formatDate(r.issueDate),
+          formatDate(r.dueDate),
+          r.statusLabel,
+          r.status === 'rechazada' ? 0 : r.total,
+          r.paid,
+          r.remaining,
+          r.runningBalance,
+        ].join(';')
+      ),
+      ['TOTALES', '', '', '', stmtTotals.billed, stmtTotals.paid, stmtTotals.pending, stmtTotals.pending].join(';'),
+    ];
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `estado-cuenta-${String(client.name || 'cliente').replace(/[^a-zA-Z0-9_-]/g, '_')}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handlePrintStatement = () => {
+    const w = window.open('', '_blank', 'width=900,height=700');
+    if (!w) return;
+    const esc = (v: any) =>
+      String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    const periodLabel =
+      stmtFrom || stmtTo
+        ? `${stmtDateField === 'dueDate' ? 'Vencimiento' : 'Emisión'}: ${stmtFrom || 'Inicio'} a ${stmtTo || 'Hoy'}`
+        : 'Período completo';
+    const rowsHtml = statementRows
+      .map(
+        (r) => `<tr>
+          <td>${esc(r.number)}</td>
+          <td>${esc(formatDate(r.issueDate))}</td>
+          <td>${esc(formatDate(r.dueDate))}</td>
+          <td>${esc(r.statusLabel)}</td>
+          <td style="text-align:right">${esc(formatMoney(r.total))}</td>
+          <td style="text-align:right">${esc(formatMoney(r.paid))}</td>
+          <td style="text-align:right;font-weight:600">${esc(formatMoney(r.remaining))}</td>
+          <td style="text-align:right">${esc(formatMoney(r.runningBalance))}</td>
+        </tr>`
+      )
+      .join('');
+    w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Estado de cuenta - ${esc(
+      client.name
+    )}</title><style>
+      body{font-family:Arial,sans-serif;color:#1e293b;padding:24px;font-size:13px;}
+      h1{font-size:20px;margin:0 0 4px;color:#1b5e20;}
+      .meta{color:#475569;margin-bottom:16px;font-size:12px;}
+      .kpis{display:flex;gap:12px;margin-bottom:16px;}
+      .kpi{border:1px solid #cbd5e1;border-radius:6px;padding:8px 12px;flex:1;}
+      .kpi .l{font-size:11px;color:#64748b;}
+      .kpi .v{font-size:16px;font-weight:700;margin-top:2px;}
+      table{width:100%;border-collapse:collapse;margin-top:8px;}
+      th,td{border-bottom:1px solid #e2e8f0;padding:7px 8px;text-align:left;}
+      th{background:#f1f5f9;font-size:11px;text-transform:uppercase;}
+      tfoot td{font-weight:700;border-top:2px solid #94a3b8;background:#f8fafc;}
+    </style></head><body>
+      <h1>Estado de cuenta — ${esc(client.name)}</h1>
+      <div class="meta">${client.taxId ? `ID/CUIT: ${esc(client.taxId)} · ` : ''}${esc(periodLabel)} · Estado: ${esc(
+      stmtStatus
+    )} · Emitido: ${esc(formatDate(new Date()))}</div>
+      <div class="kpis">
+        <div class="kpi"><div class="l">Facturado</div><div class="v">${esc(formatMoney(stmtTotals.billed))}</div></div>
+        <div class="kpi"><div class="l">Cobrado</div><div class="v">${esc(formatMoney(stmtTotals.paid))}</div></div>
+        <div class="kpi"><div class="l">Saldo pendiente</div><div class="v">${esc(formatMoney(stmtTotals.pending))}</div></div>
+        <div class="kpi"><div class="l">Vencido</div><div class="v" style="color:${
+          stmtTotals.overdue > 0 ? '#b91c1c' : '#1b5e20'
+        }">${esc(formatMoney(stmtTotals.overdue))}</div></div>
+      </div>
+      <table>
+        <thead><tr><th>Comp.</th><th>Emisión</th><th>Vencimiento</th><th>Estado</th><th style="text-align:right">Total</th><th style="text-align:right">Pagado</th><th style="text-align:right">Saldo</th><th style="text-align:right">Saldo acum.</th></tr></thead>
+        <tbody>${rowsHtml || '<tr><td colspan="8" style="text-align:center;color:#64748b">Sin comprobantes en este filtro</td></tr>'}</tbody>
+        <tfoot><tr><td colspan="4">TOTALES</td><td style="text-align:right">${esc(
+          formatMoney(stmtTotals.billed)
+        )}</td><td style="text-align:right">${esc(formatMoney(stmtTotals.paid))}</td><td style="text-align:right">${esc(
+      formatMoney(stmtTotals.pending)
+    )}</td><td style="text-align:right">${esc(formatMoney(stmtTotals.pending))}</td></tr></tfoot>
+      </table>
+      <script>window.onload=function(){window.print();}</script>
+    </body></html>`);
+    w.document.close();
+  };
 
   return (
     <div>
@@ -584,6 +754,13 @@ export function ClientDetailPage() {
               </button>
               <button
                 type="button"
+                className={`filter-pill ${tab === 'estado_cuenta' ? 'active' : ''}`}
+                onClick={() => setTab('estado_cuenta')}
+              >
+                Estado de cuenta
+              </button>
+              <button
+                type="button"
                 className={`filter-pill ${tab === 'pagos' ? 'active' : ''}`}
                 onClick={() => setTab('pagos')}
               >
@@ -683,6 +860,188 @@ export function ClientDetailPage() {
                     </button>
                   </div>
                 </form>
+              </div>
+            ) : tab === 'estado_cuenta' ? (
+              <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+                    gap: 10,
+                    alignItems: 'end',
+                  }}
+                >
+                  <div className="form-field">
+                    <label className="form-label">Filtrar fecha por</label>
+                    <select
+                      className="select"
+                      value={stmtDateField}
+                      onChange={(e) => setStmtDateField(e.target.value as 'issueDate' | 'dueDate')}
+                    >
+                      <option value="issueDate">Fecha de emisión</option>
+                      <option value="dueDate">Fecha de vencimiento</option>
+                    </select>
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">Desde</label>
+                    <input
+                      type="date"
+                      className="input num"
+                      value={stmtFrom}
+                      onChange={(e) => setStmtFrom(e.target.value)}
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">Hasta</label>
+                    <input
+                      type="date"
+                      className="input num"
+                      value={stmtTo}
+                      onChange={(e) => setStmtTo(e.target.value)}
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">Estado de factura</label>
+                    <select
+                      className="select"
+                      value={stmtStatus}
+                      onChange={(e) => setStmtStatus(e.target.value as any)}
+                    >
+                      <option value="todas">Todas</option>
+                      <option value="pendientes">Pendientes de cobro</option>
+                      <option value="vencidas">Vencidas</option>
+                      <option value="pagadas">Pagadas</option>
+                      <option value="pendiente_aprobacion">Esperando Finanzas</option>
+                      <option value="rechazadas">Rechazadas</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      setStmtFrom('');
+                      setStmtTo('');
+                      setStmtStatus('todas');
+                      setStmtDateField('issueDate');
+                    }}
+                  >
+                    Limpiar filtros
+                  </button>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={handleExportStatementCsv}
+                    >
+                      <Download size={14} /> Exportar CSV
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={handlePrintStatement}
+                    >
+                      <Printer size={14} /> Imprimir / PDF
+                    </button>
+                  </div>
+                </div>
+
+                <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
+                  <div className="kpi-card">
+                    <div className="kpi-label">Facturado</div>
+                    <div className="kpi-value num">{formatMoney(stmtTotals.billed)}</div>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="kpi-label">Cobrado</div>
+                    <div className="kpi-value num green">{formatMoney(stmtTotals.paid)}</div>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="kpi-label">Saldo pendiente</div>
+                    <div className="kpi-value num">{formatMoney(stmtTotals.pending)}</div>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="kpi-label">Vencido</div>
+                    <div className={`kpi-value num ${stmtTotals.overdue > 0 ? 'red' : 'green'}`}>
+                      {formatMoney(stmtTotals.overdue)}
+                    </div>
+                  </div>
+                </div>
+
+                {statementRows.length === 0 ? (
+                  <div className="empty-state">
+                    No hay facturas para los filtros de fecha y estado seleccionados.
+                  </div>
+                ) : (
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Comp.</th>
+                          <th>Emisión</th>
+                          <th>Vencimiento</th>
+                          <th>Estado</th>
+                          <th className="text-right">Total</th>
+                          <th className="text-right">Pagado</th>
+                          <th className="text-right">Saldo</th>
+                          <th className="text-right">Saldo acum.</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {statementRows.map((r: any) => (
+                          <tr key={r._id}>
+                            <td className="num" style={{ fontWeight: 600 }}>
+                              {r.number}
+                            </td>
+                            <td className="num">{formatDate(r.issueDate)}</td>
+                            <td className="num">{formatDate(r.dueDate)}</td>
+                            <td>
+                              {r.status === 'pagada' ? (
+                                <span className="badge badge-green">Pagada</span>
+                              ) : r.isOverdue ? (
+                                <span className="badge badge-red">Vencida</span>
+                              ) : r.status === 'aprobada' ? (
+                                <span className="badge badge-neutral">Pendiente</span>
+                              ) : r.status === 'pendiente_aprobacion' ? (
+                                <span className="badge badge-amber">Esperando Finanzas</span>
+                              ) : (
+                                <span className="badge badge-red">Rechazada</span>
+                              )}
+                            </td>
+                            <td className="text-right num">{formatMoney(r.total)}</td>
+                            <td className="text-right num" style={{ color: 'var(--green)' }}>
+                              {r.status === 'rechazada' ? '—' : formatMoney(r.paid)}
+                            </td>
+                            <td
+                              className="text-right num"
+                              style={{
+                                fontWeight: 600,
+                                color: r.isOverdue ? 'var(--red)' : 'var(--ink)',
+                              }}
+                            >
+                              {r.status === 'rechazada' ? '—' : formatMoney(r.remaining)}
+                            </td>
+                            <td className="text-right num" style={{ fontWeight: 600 }}>
+                              {formatMoney(r.runningBalance)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot>
+                        <tr style={{ background: 'var(--surface-subtle)', fontWeight: 700 }}>
+                          <td colSpan={4}>TOTALES ({statementRows.length} comprobantes)</td>
+                          <td className="text-right num">{formatMoney(stmtTotals.billed)}</td>
+                          <td className="text-right num" style={{ color: 'var(--green)' }}>
+                            {formatMoney(stmtTotals.paid)}
+                          </td>
+                          <td className="text-right num">{formatMoney(stmtTotals.pending)}</td>
+                          <td className="text-right num">{formatMoney(stmtTotals.pending)}</td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                )}
               </div>
             ) : tab === 'ventas' ? (
               sales.length === 0 ? (
