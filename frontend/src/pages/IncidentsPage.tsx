@@ -11,6 +11,10 @@ import {
   Landmark,
 } from 'lucide-react';
 import { apiRequest, formatDate, formatMoney } from '../api/client';
+import {
+  InvoiceAllocationDrawer,
+  computeAllocations,
+} from '../components/InvoiceAllocationDrawer';
 
 const TYPE_META: Record<string, { label: string; badge: string }> = {
   llamada: { label: 'Llamada', badge: 'badge-green' },
@@ -71,12 +75,13 @@ export function IncidentsPage() {
 
   // Modal cobro manual
   const [showPayModal, setShowPayModal] = useState(false);
+  const [showInvoiceDrawer, setShowInvoiceDrawer] = useState(false);
   const [savingPay, setSavingPay] = useState(false);
   const [loadingInvoices, setLoadingInvoices] = useState(false);
   const [clientOpenInvoices, setClientOpenInvoices] = useState<any[]>([]);
+  const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<string[]>([]);
   const [payForm, setPayForm] = useState({
     clientId: '',
-    saleId: '',
     amount: '',
     method: 'transferencia',
     reference: '',
@@ -191,25 +196,31 @@ export function IncidentsPage() {
 
   const handleSavePayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!payForm.clientId || !Number(payForm.amount)) return;
+    const numAmount = Number(payForm.amount || 0);
+    if (!payForm.clientId || !numAmount || numAmount <= 0) return;
     setSavingPay(true);
     try {
+      const { allocations } = computeAllocations(clientOpenInvoices, selectedInvoiceIds, numAmount);
       await apiRequest('/api/finance/payments', {
         method: 'POST',
         body: JSON.stringify({
           clientId: payForm.clientId,
-          saleId: payForm.saleId || undefined,
-          amount: Number(payForm.amount),
+          allocations:
+            allocations.length > 0
+              ? allocations.map((a) => ({ saleId: a.saleId, amount: a.applied }))
+              : undefined,
+          amount: numAmount,
           method: payForm.method,
           reference: payForm.reference.trim(),
           notes: payForm.notes.trim(),
         }),
       });
       setShowPayModal(false);
+      setShowInvoiceDrawer(false);
       setClientOpenInvoices([]);
+      setSelectedInvoiceIds([]);
       setPayForm({
         clientId: '',
-        saleId: '',
         amount: '',
         method: 'transferencia',
         reference: '',
@@ -676,7 +687,8 @@ export function IncidentsPage() {
                       value={payForm.clientId}
                       onChange={(e) => {
                         const cid = e.target.value;
-                        setPayForm({ ...payForm, clientId: cid, saleId: '' });
+                        setPayForm({ ...payForm, clientId: cid });
+                        setSelectedInvoiceIds([]);
                         loadClientInvoices(cid);
                       }}
                     >
@@ -690,47 +702,69 @@ export function IncidentsPage() {
                   </div>
                   <div className="form-field full">
                     <label className="form-label">
-                      Factura del cliente{' '}
+                      Facturas a imputar{' '}
                       {payForm.clientId && !loadingInvoices
                         ? `(${clientOpenInvoices.length} pendiente${
                             clientOpenInvoices.length === 1 ? '' : 's'
                           })`
                         : ''}
                     </label>
-                    <select
-                      className="select"
-                      disabled={!payForm.clientId || loadingInvoices}
-                      required={clientOpenInvoices.length > 0}
-                      value={payForm.saleId}
-                      onChange={(e) => {
-                        const sid = e.target.value;
-                        const inv = clientOpenInvoices.find((x) => x._id === sid);
-                        const rem = inv ? Math.max(0, inv.total - (inv.paidAmount || 0)) : 0;
-                        setPayForm((prev) => ({
-                          ...prev,
-                          saleId: sid,
-                          amount: inv && !prev.amount ? String(rem) : prev.amount,
-                        }));
-                      }}
-                    >
-                      {!payForm.clientId ? (
-                        <option value="">Primero seleccioná un cliente...</option>
-                      ) : loadingInvoices ? (
-                        <option value="">Cargando facturas del cliente...</option>
-                      ) : clientOpenInvoices.length === 0 ? (
-                        <option value="">Este cliente no tiene facturas pendientes (pago a cuenta)</option>
-                      ) : (
-                        <>
-                          <option value="">Seleccionar factura del cliente...</option>
-                          {clientOpenInvoices.map((s) => (
-                            <option key={s._id} value={s._id}>
-                              Factura {s.number} — Saldo {formatMoney(s.total - (s.paidAmount || 0))}{' '}
-                              (emisión {formatDate(s.issueDate)} · vence {formatDate(s.dueDate)})
-                            </option>
-                          ))}
-                        </>
-                      )}
-                    </select>
+                    {(() => {
+                      const numAmt = Number(payForm.amount || 0);
+                      const { allocations, totalAssigned, remainingAmount } = computeAllocations(
+                        clientOpenInvoices,
+                        selectedInvoiceIds,
+                        numAmt
+                      );
+                      return (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              disabled={!payForm.clientId || loadingInvoices || clientOpenInvoices.length === 0}
+                              onClick={() => setShowInvoiceDrawer(true)}
+                            >
+                              {!payForm.clientId
+                                ? 'Primero seleccioná un cliente...'
+                                : loadingInvoices
+                                ? 'Cargando facturas...'
+                                : clientOpenInvoices.length === 0
+                                ? 'Sin facturas pendientes (pago a cuenta)'
+                                : allocations.length > 0
+                                ? `Editar facturas (${allocations.length} seleccionada${
+                                    allocations.length === 1 ? '' : 's'
+                                  })`
+                                : 'Seleccionar facturas...'}
+                            </button>
+                            {allocations.length > 0 && (
+                              <span
+                                className="num"
+                                style={{ fontSize: 12.5, color: 'var(--green)', fontWeight: 600 }}
+                              >
+                                Asignado: {formatMoney(totalAssigned)}
+                                {numAmt > 0 && remainingAmount > 0
+                                  ? ` · Sin asignar: ${formatMoney(remainingAmount)}`
+                                  : ''}
+                              </span>
+                            )}
+                          </div>
+                          {allocations.length > 0 && (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                              {allocations.map((a) => (
+                                <span
+                                  key={a.saleId}
+                                  className={`badge ${a.partial ? 'badge-amber' : 'badge-green'} num`}
+                                >
+                                  {a.number}: {formatMoney(a.applied)}
+                                  {a.partial ? ' (parcial)' : ''}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                   <div className="form-field">
                     <label className="form-label">Monto recibido ($) *</label>
@@ -908,6 +942,20 @@ export function IncidentsPage() {
           </div>
         </div>
       )}
+      <InvoiceAllocationDrawer
+        open={showInvoiceDrawer}
+        clientName={clients.find((c) => c._id === payForm.clientId)?.name}
+        invoices={clientOpenInvoices}
+        paymentAmount={Number(payForm.amount || 0)}
+        selectedIds={selectedInvoiceIds}
+        onApply={(ids, suggestedAmount) => {
+          setSelectedInvoiceIds(ids);
+          if (suggestedAmount && !payForm.amount) {
+            setPayForm((prev) => ({ ...prev, amount: String(suggestedAmount) }));
+          }
+        }}
+        onClose={() => setShowInvoiceDrawer(false)}
+      />
     </div>
   );
 }

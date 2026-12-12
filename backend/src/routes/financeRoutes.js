@@ -102,7 +102,7 @@ router.get('/dashboard', async (_req, res) => {
 // Registrar pago / abono (SOLO Finanzas / Admin)
 router.post('/payments', requireRole('admin', 'finanzas'), async (req, res) => {
   try {
-    const { clientId, saleId, amount, method, reference, date, notes } = req.body || {};
+    const { clientId, saleId, allocations, amount, method, reference, date, notes } = req.body || {};
     const numAmount = Number(amount);
 
     if (!clientId || !numAmount || numAmount <= 0) {
@@ -112,9 +112,93 @@ router.post('/payments', requireRole('admin', 'finanzas'), async (req, res) => {
     const client = await Client.findById(clientId);
     if (!client) return res.status(404).json({ error: 'Cliente no encontrado' });
 
+    const hasExplicitAllocations = Array.isArray(allocations) && allocations.length > 0;
+    const primarySaleId = hasExplicitAllocations
+      ? allocations.length === 1
+        ? allocations[0].saleId || null
+        : null
+      : saleId || null;
+
+    let remainingToApply = numAmount;
+    const appliedDetails = [];
+
+    if (hasExplicitAllocations) {
+      for (const item of allocations) {
+        if (remainingToApply <= 0) break;
+        const targetId = item?.saleId;
+        const requested = Number(item?.amount || 0);
+        if (!targetId || requested <= 0) continue;
+
+        const targetSale = await Sale.findOne({
+          _id: targetId,
+          client: client._id,
+          status: 'aprobada',
+        });
+        if (!targetSale) continue;
+
+        const owed = Math.max(0, targetSale.total - targetSale.paidAmount);
+        if (owed <= 0) continue;
+
+        const applied = Math.min(owed, requested, remainingToApply);
+        if (applied <= 0) continue;
+
+        targetSale.paidAmount += applied;
+        if (targetSale.paidAmount >= targetSale.total) {
+          targetSale.status = 'pagada';
+        }
+        await targetSale.save();
+        remainingToApply = Math.max(0, remainingToApply - applied);
+        appliedDetails.push(`${targetSale.number} ($${applied.toLocaleString('es-AR')})`);
+      }
+    } else {
+      // Flujo individual o FIFO automático (compatibilidad con cobro rápido)
+      if (saleId) {
+        const targetSale = await Sale.findOne({ _id: saleId, client: client._id, status: 'aprobada' });
+        if (targetSale) {
+          const owed = Math.max(0, targetSale.total - targetSale.paidAmount);
+          const applied = Math.min(owed, remainingToApply);
+          targetSale.paidAmount += applied;
+          if (targetSale.paidAmount >= targetSale.total) {
+            targetSale.status = 'pagada';
+          }
+          await targetSale.save();
+          remainingToApply -= applied;
+          if (applied > 0) {
+            appliedDetails.push(`${targetSale.number} ($${applied.toLocaleString('es-AR')})`);
+          }
+        }
+      }
+
+      if (remainingToApply > 0) {
+        const openSales = await Sale.find({ client: client._id, status: 'aprobada' }).sort({
+          dueDate: 1,
+        });
+        for (const s of openSales) {
+          if (remainingToApply <= 0) break;
+          const owed = Math.max(0, s.total - s.paidAmount);
+          if (owed <= 0) continue;
+          const applied = Math.min(owed, remainingToApply);
+          s.paidAmount += applied;
+          if (s.paidAmount >= s.total) {
+            s.status = 'pagada';
+          }
+          await s.save();
+          remainingToApply -= applied;
+          appliedDetails.push(`${s.number} ($${applied.toLocaleString('es-AR')})`);
+        }
+      }
+    }
+
+    const extraNotes = [
+      notes ? String(notes).trim() : '',
+      appliedDetails.length > 1 ? `Imputado a: ${appliedDetails.join(', ')}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
     const payment = await Payment.create({
       client: client._id,
-      sale: saleId || null,
+      sale: primarySaleId,
       amount: numAmount,
       method: ['transferencia', 'efectivo', 'cheque', 'tarjeta'].includes(method)
         ? method
@@ -122,42 +206,14 @@ router.post('/payments', requireRole('admin', 'finanzas'), async (req, res) => {
       reference: reference ? String(reference).trim() : '',
       date: date ? new Date(date) : new Date(),
       recordedBy: req.user._id,
-      notes: notes ? String(notes).trim() : '',
+      notes: extraNotes,
     });
 
-    // Imputar pago: si eligió una venta, aplicar a esa; si no, FIFO a las ventas más viejas
-    let remainingToApply = numAmount;
-    if (saleId) {
-      const targetSale = await Sale.findOne({ _id: saleId, client: client._id, status: 'aprobada' });
-      if (targetSale) {
-        const owed = Math.max(0, targetSale.total - targetSale.paidAmount);
-        const applied = Math.min(owed, remainingToApply);
-        targetSale.paidAmount += applied;
-        if (targetSale.paidAmount >= targetSale.total) {
-          targetSale.status = 'pagada';
-        }
-        await targetSale.save();
-        remainingToApply -= applied;
-      }
-    }
-
-    if (remainingToApply > 0) {
-      const openSales = await Sale.find({ client: client._id, status: 'aprobada' }).sort({
-        dueDate: 1,
-      });
-      for (const s of openSales) {
-        if (remainingToApply <= 0) break;
-        const owed = Math.max(0, s.total - s.paidAmount);
-        if (owed <= 0) continue;
-        const applied = Math.min(owed, remainingToApply);
-        s.paidAmount += applied;
-        if (s.paidAmount >= s.total) {
-          s.status = 'pagada';
-        }
-        await s.save();
-        remainingToApply -= applied;
-      }
-    }
+    const outcomeParts = [
+      reference ? `Ref: ${reference}` : '',
+      appliedDetails.length > 0 ? `Facturas: ${appliedDetails.join(', ')}` : '',
+      notes ? String(notes).trim() : '',
+    ].filter(Boolean);
 
     await Activity.create({
       client: client._id,
@@ -167,7 +223,7 @@ router.post('/payments', requireRole('admin', 'finanzas'), async (req, res) => {
       department: 'finanzas',
       type: 'pago',
       summary: `Cobro registrado por $${numAmount.toLocaleString('es-AR')} (${payment.method})`,
-      outcome: reference ? `Ref: ${reference}` : notes ? String(notes).trim() : '',
+      outcome: outcomeParts.join(' · '),
     });
 
     res.status(201).json({ payment });
