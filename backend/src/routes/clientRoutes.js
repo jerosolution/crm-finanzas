@@ -11,11 +11,19 @@ const router = express.Router();
 
 router.use(requireAuth);
 
-// Listar todos los clientes con su semáforo de crédito calculado en vivo
+// Listar clientes con su semáforo de crédito calculado en vivo
 router.get('/', async (req, res) => {
   try {
-    const { q, status } = req.query;
-    const filter = { active: true };
+    const { q, status, active } = req.query;
+    const canSeeInactive = ['admin', 'finanzas'].includes(req.user.role);
+    const filter = {};
+    if (canSeeInactive && active === 'false') {
+      filter.active = false;
+    } else if (canSeeInactive && active === 'all') {
+      // sin filtro de active
+    } else {
+      filter.active = { $ne: false };
+    }
     if (q && String(q).trim()) {
       const escaped = String(q).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const regex = new RegExp(escaped, 'i');
@@ -122,8 +130,8 @@ router.post('/', async (req, res) => {
   }
 });
 
-// Editar datos comerciales del cliente
-router.patch('/:id', async (req, res) => {
+// Editar datos comerciales del cliente (SOLO Finanzas / Admin)
+router.patch('/:id', requireRole('admin', 'finanzas'), async (req, res) => {
   try {
     const stringFields = ['name', 'taxId', 'contactName', 'email', 'phone', 'address', 'city', 'category'];
     const update = {};
@@ -131,6 +139,9 @@ router.patch('/:id', async (req, res) => {
       if (req.body[key] !== undefined && typeof req.body[key] !== 'object') {
         update[key] = key === 'email' ? String(req.body[key]).trim().toLowerCase() : String(req.body[key]).trim();
       }
+    }
+    if (update.name !== undefined && !update.name) {
+      return res.status(400).json({ error: 'El nombre o razón social es obligatorio' });
     }
     if (req.body.assignedSeller !== undefined) {
       if (req.body.assignedSeller === null || req.body.assignedSeller === '') {
@@ -149,6 +160,42 @@ router.patch('/:id', async (req, res) => {
     res.json({ client: { ...client, credit } });
   } catch {
     res.status(500).json({ error: 'No se pudo actualizar el cliente' });
+  }
+});
+
+// Inactivar o reactivar un cliente sin borrar historial (SOLO Finanzas / Admin)
+router.patch('/:id/active', requireRole('admin', 'finanzas'), async (req, res) => {
+  try {
+    const { active, reason } = req.body || {};
+    if (typeof active !== 'boolean') {
+      return res.status(400).json({ error: 'Indica el estado activo (true/false)' });
+    }
+
+    const client = await Client.findByIdAndUpdate(
+      req.params.id,
+      { active },
+      { new: true }
+    )
+      .populate('assignedSeller', 'name email role')
+      .lean();
+    if (!client) return res.status(404).json({ error: 'Cliente no encontrado' });
+
+    const cleanReason = reason ? String(reason).trim() : '';
+    await Activity.create({
+      client: client._id,
+      author: req.user._id,
+      authorName: req.user.name,
+      authorRole: req.user.role,
+      department: 'finanzas',
+      type: 'credito',
+      summary: active ? 'Cliente reactivado' : 'Cliente inactivado',
+      outcome: cleanReason,
+    });
+
+    const credit = await getClientCreditSummary(client);
+    res.json({ client: { ...client, credit } });
+  } catch {
+    res.status(500).json({ error: 'No se pudo actualizar el estado del cliente' });
   }
 });
 

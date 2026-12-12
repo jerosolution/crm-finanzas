@@ -33,7 +33,11 @@ export function ClientsPage() {
     try {
       const params = new URLSearchParams();
       if (search.trim()) params.set('q', search.trim());
-      if (statusFilter) params.set('status', statusFilter);
+      if (statusFilter === 'inactivos') {
+        params.set('active', 'false');
+      } else if (statusFilter) {
+        params.set('status', statusFilter);
+      }
       const res = await apiRequest(`/api/clients?${params.toString()}`);
       setClients(res.clients || []);
     } finally {
@@ -133,6 +137,7 @@ export function ClientsPage() {
             { value: 'habilitado', label: 'Habilitados' },
             { value: 'alerta', label: 'En alerta' },
             { value: 'bloqueado', label: 'Bloqueados' },
+            ...(canManageFinance ? [{ value: 'inactivos', label: 'Inactivos' }] : []),
           ].map((opt) => (
             <button
               key={opt.value}
@@ -175,6 +180,11 @@ export function ClientsPage() {
                       >
                         {c.name}
                       </Link>
+                      {c.active === false && (
+                        <span className="badge badge-red" style={{ marginLeft: 8 }}>
+                          Inactivo
+                        </span>
+                      )}
                       <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
                         {c.category} {c.city ? `· ${c.city}` : ''} {c.taxId ? `· ${c.taxId}` : ''}
                       </div>

@@ -44,6 +44,11 @@ router.post('/manual-invoice', requireRole('admin', 'finanzas'), async (req, res
 
     const client = await Client.findById(clientId).lean();
     if (!client) return res.status(404).json({ error: 'Cliente no encontrado' });
+    if (client.active === false) {
+      return res
+        .status(400)
+        .json({ error: 'El cliente está inactivo; reactívalo antes de cargar ventas' });
+    }
 
     const existing = await Sale.findOne({ number: cleanNumber }).lean();
     if (existing) {
@@ -126,6 +131,11 @@ router.post('/', async (req, res) => {
 
     const client = await Client.findById(clientId).lean();
     if (!client) return res.status(404).json({ error: 'Cliente no encontrado' });
+    if (client.active === false) {
+      return res
+        .status(400)
+        .json({ error: 'El cliente está inactivo; reactívalo antes de cargar ventas' });
+    }
 
     const normalizedItems = items.map((it) => {
       const qty = Math.max(1, Number(it.quantity || 1));

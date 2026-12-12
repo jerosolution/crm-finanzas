@@ -1,6 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, ShieldAlert, ShieldCheck, AlertTriangle, DollarSign, FilePlus2, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  ShieldAlert,
+  ShieldCheck,
+  AlertTriangle,
+  DollarSign,
+  FilePlus2,
+  Pencil,
+  UserX,
+  UserCheck,
+  X,
+} from 'lucide-react';
 import { apiRequest, formatDate, formatMoney } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { CreditBar } from '../components/CreditBadge';
@@ -40,6 +51,26 @@ export function ClientDetailPage() {
     notes: '',
   });
   const [savingPay, setSavingPay] = useState(false);
+
+  // Modal editar datos comerciales (solo Admin / Finanzas)
+  const [showEditClient, setShowEditClient] = useState(false);
+  const [editForm, setEditForm] = useState({
+    name: '',
+    taxId: '',
+    category: '',
+    contactName: '',
+    phone: '',
+    email: '',
+    city: '',
+    address: '',
+  });
+  const [editError, setEditError] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // Modal inactivar / reactivar cliente (solo Admin / Finanzas)
+  const [showToggleActive, setShowToggleActive] = useState(false);
+  const [toggleReason, setToggleReason] = useState('');
+  const [savingActive, setSavingActive] = useState(false);
 
   // Modal cargar factura manual (Finanzas)
   const [showManualInvoice, setShowManualInvoice] = useState(false);
@@ -158,6 +189,59 @@ export function ClientDetailPage() {
     }
   };
 
+  const openEditModal = () => {
+    if (!data?.client) return;
+    const c = data.client;
+    setEditError('');
+    setEditForm({
+      name: c.name || '',
+      taxId: c.taxId || '',
+      category: c.category || '',
+      contactName: c.contactName || '',
+      phone: c.phone || '',
+      email: c.email || '',
+      city: c.city || '',
+      address: c.address || '',
+    });
+    setShowEditClient(true);
+  };
+
+  const handleSaveEditClient = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setEditError('');
+    setSavingEdit(true);
+    try {
+      await apiRequest(`/api/clients/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(editForm),
+      });
+      setShowEditClient(false);
+      await load();
+    } catch (err: any) {
+      setEditError(err?.message || 'No se pudo actualizar el cliente');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleToggleActive = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!data?.client) return;
+    setSavingActive(true);
+    try {
+      const nextActive = data.client.active === false;
+      await apiRequest(`/api/clients/${id}/active`, {
+        method: 'PATCH',
+        body: JSON.stringify({ active: nextActive, reason: toggleReason.trim() }),
+      });
+      setShowToggleActive(false);
+      setToggleReason('');
+      await load();
+    } finally {
+      setSavingActive(false);
+    }
+  };
+
   const handleSaveReconciliation = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingRec(true);
@@ -245,6 +329,30 @@ export function ClientDetailPage() {
             </button>
           )}
           {canManageFinance && (
+            <button className="btn btn-secondary" onClick={openEditModal}>
+              <Pencil size={15} /> Editar ficha
+            </button>
+          )}
+          {canManageFinance && (
+            <button
+              className={`btn ${client.active === false ? 'btn-primary' : 'btn-danger'}`}
+              onClick={() => {
+                setToggleReason('');
+                setShowToggleActive(true);
+              }}
+            >
+              {client.active === false ? (
+                <>
+                  <UserCheck size={15} /> Reactivar cliente
+                </>
+              ) : (
+                <>
+                  <UserX size={15} /> Inactivar cliente
+                </>
+              )}
+            </button>
+          )}
+          {canManageFinance && (
             <button
               className={`btn ${isFinanceRole ? 'btn-primary' : 'btn-secondary'}`}
               onClick={() => setShowPay(true)}
@@ -252,13 +360,25 @@ export function ClientDetailPage() {
               <DollarSign size={15} /> Registrar cobro
             </button>
           )}
-          {!isFinanceRole && (
+          {!isFinanceRole && client.active !== false && (
             <Link to={`/ventas?cliente=${client._id}`} className="btn btn-primary">
               Cargar venta
             </Link>
           )}
         </div>
       </div>
+
+      {client.active === false && (
+        <div className="banner banner-red" style={{ marginBottom: 14 }}>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+            <UserX size={18} />
+            <div>
+              <strong>CLIENTE INACTIVO</strong> — No aparece en el listado de Ventas ni admite
+              nuevas ventas. Su historial, facturas y pagos se conservan intactos.
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Semáforo de crédito */}
       <div className={`banner ${bannerClass}`}>
@@ -835,6 +955,172 @@ export function ClientDetailPage() {
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={savingInvoice}>
                   {savingInvoice ? 'Guardando...' : 'Guardar factura'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {showEditClient && (
+        <div className="modal-backdrop" onClick={() => setShowEditClient(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="modal-title">Editar ficha del cliente</h3>
+              <button
+                type="button"
+                className="btn-icon"
+                onClick={() => setShowEditClient(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEditClient}>
+              <div className="modal-body">
+                {editError && (
+                  <div className="banner banner-red" style={{ marginBottom: 12, padding: '8px 12px' }}>
+                    {editError}
+                  </div>
+                )}
+                <div className="form-grid">
+                  <div className="form-field full">
+                    <label className="form-label">Razón social o nombre *</label>
+                    <input
+                      className="input"
+                      required
+                      value={editForm.name}
+                      onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">CUIT / RUT / ID</label>
+                    <input
+                      className="input"
+                      value={editForm.taxId}
+                      onChange={(e) => setEditForm({ ...editForm, taxId: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">Rubro / Categoría</label>
+                    <input
+                      className="input"
+                      value={editForm.category}
+                      onChange={(e) => setEditForm({ ...editForm, category: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">Contacto principal</label>
+                    <input
+                      className="input"
+                      value={editForm.contactName}
+                      onChange={(e) => setEditForm({ ...editForm, contactName: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">Teléfono</label>
+                    <input
+                      className="input"
+                      value={editForm.phone}
+                      onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">Correo electrónico</label>
+                    <input
+                      type="email"
+                      className="input"
+                      value={editForm.email}
+                      onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">Ciudad</label>
+                    <input
+                      className="input"
+                      value={editForm.city}
+                      onChange={(e) => setEditForm({ ...editForm, city: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-field full">
+                    <label className="form-label">Dirección</label>
+                    <input
+                      className="input"
+                      value={editForm.address}
+                      onChange={(e) => setEditForm({ ...editForm, address: e.target.value })}
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setShowEditClient(false)}
+                >
+                  Cancelar
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={savingEdit}>
+                  {savingEdit ? 'Guardando...' : 'Guardar cambios'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showToggleActive && (
+        <div className="modal-backdrop" onClick={() => setShowToggleActive(false)}>
+          <div className="modal" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="modal-title">
+                {client.active === false ? 'Reactivar cliente' : 'Inactivar cliente'}
+              </h3>
+              <button
+                type="button"
+                className="btn-icon"
+                onClick={() => setShowToggleActive(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleToggleActive}>
+              <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
+                  {client.active === false
+                    ? `¿Querés volver a activar a "${client.name}" para que aparezca en el listado general y pueda operar nuevamente?`
+                    : `Al inactivar a "${client.name}" dejará de aparecer en Ventas y no se podrán cargar nuevas ventas. Todas sus facturas, cobros e historial se conservan intactos.`}
+                </p>
+                <div className="form-field">
+                  <label className="form-label">Motivo (opcional, queda en historial de Finanzas)</label>
+                  <input
+                    className="input"
+                    placeholder={
+                      client.active === false
+                        ? 'Ej: Regularizó cuenta corriente'
+                        : 'Ej: Cierre comercial / baja de cuenta'
+                    }
+                    value={toggleReason}
+                    onChange={(e) => setToggleReason(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setShowToggleActive(false)}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className={`btn ${client.active === false ? 'btn-primary' : 'btn-danger'}`}
+                  disabled={savingActive}
+                >
+                  {savingActive
+                    ? 'Guardando...'
+                    : client.active === false
+                    ? 'Confirmar reactivación'
+                    : 'Confirmar inactivación'}
                 </button>
               </div>
             </form>
