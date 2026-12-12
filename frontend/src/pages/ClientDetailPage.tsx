@@ -827,19 +827,38 @@ export function ClientDetailPage() {
                     </select>
                   </div>
                   <div className="form-field full">
-                    <label className="form-label">Asociar a factura (opcional)</label>
+                    <label className="form-label">
+                      Factura del cliente ({openSales.length} pendiente
+                      {openSales.length === 1 ? '' : 's'})
+                    </label>
                     <select
                       className="select"
+                      required={openSales.length > 0}
                       value={payForm.saleId}
-                      onChange={(e) => setPayForm({ ...payForm, saleId: e.target.value })}
+                      onChange={(e) => {
+                        const sid = e.target.value;
+                        const inv = openSales.find((x: any) => x._id === sid);
+                        const rem = inv ? Math.max(0, inv.total - (inv.paidAmount || 0)) : 0;
+                        setPayForm((prev) => ({
+                          ...prev,
+                          saleId: sid,
+                          amount: inv && !prev.amount ? String(rem) : prev.amount,
+                        }));
+                      }}
                     >
-                      <option value="">Automático (facturas más antiguas primero)</option>
-                      {openSales.map((s: any) => (
-                        <option key={s._id} value={s._id}>
-                          Factura {s.number} — Saldo {formatMoney(s.total - (s.paidAmount || 0))} (vence{' '}
-                          {formatDate(s.dueDate)})
-                        </option>
-                      ))}
+                      {openSales.length === 0 ? (
+                        <option value="">Sin facturas pendientes (pago a cuenta)</option>
+                      ) : (
+                        <>
+                          <option value="">Seleccionar factura del cliente...</option>
+                          {openSales.map((s: any) => (
+                            <option key={s._id} value={s._id}>
+                              Factura {s.number} — Saldo {formatMoney(s.total - (s.paidAmount || 0))}{' '}
+                              (emisión {formatDate(s.issueDate)} · vence {formatDate(s.dueDate)})
+                            </option>
+                          ))}
+                        </>
+                      )}
                     </select>
                   </div>
                   <div className="form-field">

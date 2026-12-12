@@ -72,6 +72,7 @@ export function IncidentsPage() {
   // Modal cobro manual
   const [showPayModal, setShowPayModal] = useState(false);
   const [savingPay, setSavingPay] = useState(false);
+  const [loadingInvoices, setLoadingInvoices] = useState(false);
   const [clientOpenInvoices, setClientOpenInvoices] = useState<any[]>([]);
   const [payForm, setPayForm] = useState({
     clientId: '',
@@ -174,13 +175,17 @@ export function IncidentsPage() {
       setClientOpenInvoices([]);
       return;
     }
+    setLoadingInvoices(true);
     try {
-      const res = await apiRequest<{ sales: any[] }>(
-        `/api/sales?clientId=${clientId}&status=aprobada`
-      );
-      setClientOpenInvoices((res.sales || []).filter((s) => s.total > (s.paidAmount || 0)));
+      const res = await apiRequest<{ sales: any[] }>(`/api/sales?clientId=${clientId}`);
+      const open = (res.sales || [])
+        .filter((s) => s.status !== 'rechazada' && s.status !== 'pagada' && s.total > (s.paidAmount || 0))
+        .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
+      setClientOpenInvoices(open);
     } catch {
       setClientOpenInvoices([]);
+    } finally {
+      setLoadingInvoices(false);
     }
   };
 
@@ -684,19 +689,47 @@ export function IncidentsPage() {
                     </select>
                   </div>
                   <div className="form-field full">
-                    <label className="form-label">Asociar a factura (opcional)</label>
+                    <label className="form-label">
+                      Factura del cliente{' '}
+                      {payForm.clientId && !loadingInvoices
+                        ? `(${clientOpenInvoices.length} pendiente${
+                            clientOpenInvoices.length === 1 ? '' : 's'
+                          })`
+                        : ''}
+                    </label>
                     <select
                       className="select"
+                      disabled={!payForm.clientId || loadingInvoices}
+                      required={clientOpenInvoices.length > 0}
                       value={payForm.saleId}
-                      onChange={(e) => setPayForm({ ...payForm, saleId: e.target.value })}
+                      onChange={(e) => {
+                        const sid = e.target.value;
+                        const inv = clientOpenInvoices.find((x) => x._id === sid);
+                        const rem = inv ? Math.max(0, inv.total - (inv.paidAmount || 0)) : 0;
+                        setPayForm((prev) => ({
+                          ...prev,
+                          saleId: sid,
+                          amount: inv && !prev.amount ? String(rem) : prev.amount,
+                        }));
+                      }}
                     >
-                      <option value="">Automático (facturas más antiguas primero)</option>
-                      {clientOpenInvoices.map((s) => (
-                        <option key={s._id} value={s._id}>
-                          Factura {s.number} — Saldo {formatMoney(s.total - (s.paidAmount || 0))}{' '}
-                          (vence {formatDate(s.dueDate)})
-                        </option>
-                      ))}
+                      {!payForm.clientId ? (
+                        <option value="">Primero seleccioná un cliente...</option>
+                      ) : loadingInvoices ? (
+                        <option value="">Cargando facturas del cliente...</option>
+                      ) : clientOpenInvoices.length === 0 ? (
+                        <option value="">Este cliente no tiene facturas pendientes (pago a cuenta)</option>
+                      ) : (
+                        <>
+                          <option value="">Seleccionar factura del cliente...</option>
+                          {clientOpenInvoices.map((s) => (
+                            <option key={s._id} value={s._id}>
+                              Factura {s.number} — Saldo {formatMoney(s.total - (s.paidAmount || 0))}{' '}
+                              (emisión {formatDate(s.issueDate)} · vence {formatDate(s.dueDate)})
+                            </option>
+                          ))}
+                        </>
+                      )}
                     </select>
                   </div>
                   <div className="form-field">
