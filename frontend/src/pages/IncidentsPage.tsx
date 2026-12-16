@@ -7,6 +7,7 @@ import {
   Plus,
   Search,
   ArrowRight,
+  Pencil,
   X,
   Landmark,
 } from 'lucide-react';
@@ -91,6 +92,12 @@ export function IncidentsPage() {
   // Modal cargar factura manual
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
   const [savingInvoice, setSavingInvoice] = useState(false);
+
+  // Modal editar incidencia / nota
+  const [editTarget, setEditTarget] = useState<any | null>(null);
+  const [editSummary, setEditSummary] = useState('');
+  const [editOutcome, setEditOutcome] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
   const [invoiceError, setInvoiceError] = useState('');
   const [invoiceForm, setInvoiceForm] = useState({
     clientId: '',
@@ -263,6 +270,27 @@ export function IncidentsPage() {
       setInvoiceError(err?.message || 'No se pudo cargar la factura');
     } finally {
       setSavingInvoice(false);
+    }
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTarget || !editSummary.trim()) return;
+    setSavingEdit(true);
+    try {
+      await apiRequest(`/api/activities/${editTarget._id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          summary: editSummary.trim(),
+          outcome: editOutcome.trim(),
+        }),
+      });
+      setEditTarget(null);
+      setEditSummary('');
+      setEditOutcome('');
+      await load();
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -441,14 +469,32 @@ export function IncidentsPage() {
                         {a.authorName || '—'}
                       </td>
                       <td className="text-right">
-                        {a.client?._id && (
-                          <Link
-                            to={`/clientes/${a.client._id}`}
-                            className="btn btn-secondary btn-sm"
-                          >
-                            Ver ficha <ArrowRight size={13} />
-                          </Link>
-                        )}
+                        <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                          {a.type !== 'pago' &&
+                            a.type !== 'venta' &&
+                            a.type !== 'credito' &&
+                            a.type !== 'conciliacion' && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => {
+                                  setEditTarget(a);
+                                  setEditSummary(a.summary || '');
+                                  setEditOutcome(a.outcome || '');
+                                }}
+                              >
+                                <Pencil size={12} /> Editar
+                              </button>
+                            )}
+                          {a.client?._id && (
+                            <Link
+                              to={`/clientes/${a.client._id}`}
+                              className="btn btn-secondary btn-sm"
+                            >
+                              Ver ficha <ArrowRight size={13} />
+                            </Link>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -942,6 +988,57 @@ export function IncidentsPage() {
           </div>
         </div>
       )}
+      {editTarget && (
+        <div className="modal-backdrop" onClick={() => setEditTarget(null)}>
+          <div className="modal" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="modal-title">Editar nota / incidencia</h3>
+              <button type="button" className="btn-icon" onClick={() => setEditTarget(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEdit}>
+              <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div className="form-field">
+                  <label className="form-label">Resumen *</label>
+                  <input
+                    className="input"
+                    required
+                    value={editSummary}
+                    onChange={(e) => setEditSummary(e.target.value)}
+                  />
+                </div>
+                <div className="form-field">
+                  <label className="form-label">Observaciones / resultado</label>
+                  <textarea
+                    className="textarea"
+                    rows={3}
+                    value={editOutcome}
+                    onChange={(e) => setEditOutcome(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setEditTarget(null)}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={savingEdit || !editSummary.trim()}
+                >
+                  {savingEdit ? 'Guardando...' : 'Guardar cambios'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       <InvoiceAllocationDrawer
         open={showInvoiceDrawer}
         clientName={clients.find((c) => c._id === payForm.clientId)?.name}

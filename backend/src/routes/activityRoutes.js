@@ -129,6 +129,51 @@ router.post('/client/:clientId', async (req, res) => {
   }
 });
 
+// Editar una nota o gestión manual (estrictamente dentro del mismo departamento; Admin edita ambos)
+router.patch('/:id', async (req, res) => {
+  try {
+    const { summary, outcome, type } = req.body || {};
+    const cleanSummary = String(summary || '').trim();
+    if (!cleanSummary) {
+      return res.status(400).json({ error: 'El resumen de la nota no puede estar vacío' });
+    }
+
+    const act = await Activity.findById(req.params.id);
+    if (!act) return res.status(404).json({ error: 'Nota o gestión no encontrada' });
+
+    if (!MANUAL_TYPES.includes(act.type)) {
+      return res
+        .status(403)
+        .json({ error: 'No se pueden editar registros automáticos del sistema' });
+    }
+
+    if (req.user.role === 'vendedor' && act.department !== 'ventas') {
+      return res
+        .status(403)
+        .json({ error: 'Ventas no puede editar notas del departamento de Finanzas' });
+    }
+    if (req.user.role === 'finanzas' && act.department !== 'finanzas') {
+      return res
+        .status(403)
+        .json({ error: 'Finanzas no puede editar notas del departamento de Ventas' });
+    }
+
+    act.summary = cleanSummary;
+    if (outcome !== undefined) {
+      act.outcome = String(outcome || '').trim();
+    }
+    if (type && MANUAL_TYPES.includes(type)) {
+      act.type = type;
+    }
+
+    await act.save();
+    res.json({ activity: act });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'No se pudo actualizar la nota' });
+  }
+});
+
 // Listar recordatorios separados por departamento (enriquecidos con semáforo de crédito)
 router.get('/reminders', async (req, res) => {
   try {

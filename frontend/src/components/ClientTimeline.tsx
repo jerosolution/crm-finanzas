@@ -10,6 +10,7 @@ import {
   FileText,
   Landmark,
   CalendarPlus,
+  Pencil,
 } from 'lucide-react';
 import { apiRequest, formatDate, formatMoney, roleLabel } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -30,6 +31,19 @@ const TYPE_META: Record<string, { label: string; tone: string }> = {
   pago: { label: 'Cobro', tone: 'badge-green' },
   credito: { label: 'Crédito', tone: 'badge-amber' },
 };
+
+const MANUAL_EDITABLE_TYPES = new Set([
+  'llamada',
+  'whatsapp',
+  'visita',
+  'reunion',
+  'email',
+  'nota',
+  'cobranza',
+  'consulta_factura',
+  'promesa_pago',
+  'pago_banco',
+]);
 
 function offsetDateLocal(days: number) {
   const d = new Date();
@@ -112,6 +126,40 @@ export function ClientTimeline({
 
   const [rescheduleId, setRescheduleId] = useState<string | null>(null);
   const [rescheduleDate, setRescheduleDate] = useState('');
+
+  // Edición de nota/gestión existente
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editSummary, setEditSummary] = useState('');
+  const [editOutcome, setEditOutcome] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const canEditActivity = (a: any) => {
+    if (!MANUAL_EDITABLE_TYPES.has(a.type)) return false;
+    if (user?.role === 'admin') return true;
+    if (user?.role === 'vendedor') return a.department === 'ventas';
+    if (user?.role === 'finanzas') return a.department === 'finanzas';
+    return false;
+  };
+
+  const handleSaveEdit = async (actId: string) => {
+    if (!editSummary.trim()) return;
+    setSavingEdit(true);
+    try {
+      await apiRequest(`/api/activities/${actId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          summary: editSummary.trim(),
+          outcome: editOutcome.trim(),
+        }),
+      });
+      setEditingId(null);
+      setEditSummary('');
+      setEditOutcome('');
+      await load();
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   useEffect(() => {
     setType(activeDept === 'finanzas' ? 'cobranza' : 'llamada');
@@ -644,34 +692,90 @@ export function ClientTimeline({
                         <span className="badge badge-red">No encontrado</span>
                       )}
                     </div>
-                    <span className="num" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                      {formatDate(a.createdAt)}
-                    </span>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                      {canEditActivity(a) && editingId !== a._id && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          style={{ padding: '2px 7px', fontSize: 11 }}
+                          onClick={() => {
+                            setEditingId(a._id);
+                            setEditSummary(a.summary || '');
+                            setEditOutcome(a.outcome || '');
+                          }}
+                        >
+                          <Pencil size={11} /> Editar
+                        </button>
+                      )}
+                      <span className="num" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                        {formatDate(a.createdAt)}
+                      </span>
+                    </div>
                   </div>
 
-                  <div style={{ fontSize: 13, color: 'var(--ink)', fontWeight: 500 }}>
-                    {a.summary}
-                  </div>
-
-                  {a.type === 'promesa_pago' && a.promisedAmount > 0 && (
-                    <div className="num" style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 3 }}>
-                      Monto prometido: <strong>{formatMoney(a.promisedAmount)}</strong> · Fecha:{' '}
-                      <strong>{formatDate(a.promisedDate)}</strong>
+                  {editingId === a._id ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 6 }}>
+                      <input
+                        className="input"
+                        value={editSummary}
+                        onChange={(e) => setEditSummary(e.target.value)}
+                        placeholder="Resumen de la nota o gestión..."
+                      />
+                      <input
+                        className="input"
+                        value={editOutcome}
+                        onChange={(e) => setEditOutcome(e.target.value)}
+                        placeholder="Observaciones (opcional)..."
+                      />
+                      <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => {
+                            setEditingId(null);
+                            setEditSummary('');
+                            setEditOutcome('');
+                          }}
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={savingEdit || !editSummary.trim()}
+                          onClick={() => handleSaveEdit(a._id)}
+                        >
+                          {savingEdit ? 'Guardando...' : 'Guardar cambios'}
+                        </button>
+                      </div>
                     </div>
-                  )}
+                  ) : (
+                    <>
+                      <div style={{ fontSize: 13, color: 'var(--ink)', fontWeight: 500 }}>
+                        {a.summary}
+                      </div>
 
-                  {a.type === 'pago_banco' && a.reportedAmount > 0 && (
-                    <div className="num" style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 3 }}>
-                      Informado: <strong>{formatMoney(a.reportedAmount)}</strong> · {a.paymentMethod}{' '}
-                      · Est.: {formatDate(a.estimatedDate)}
-                      {a.askReceipt ? ' · Pedir comprobante' : ''}
-                    </div>
-                  )}
+                      {a.type === 'promesa_pago' && a.promisedAmount > 0 && (
+                        <div className="num" style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 3 }}>
+                          Monto prometido: <strong>{formatMoney(a.promisedAmount)}</strong> · Fecha:{' '}
+                          <strong>{formatDate(a.promisedDate)}</strong>
+                        </div>
+                      )}
 
-                  {a.outcome && (
-                    <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 3 }}>
-                      Obs.: <strong>{a.outcome}</strong>
-                    </div>
+                      {a.type === 'pago_banco' && a.reportedAmount > 0 && (
+                        <div className="num" style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 3 }}>
+                          Informado: <strong>{formatMoney(a.reportedAmount)}</strong> · {a.paymentMethod}{' '}
+                          · Est.: {formatDate(a.estimatedDate)}
+                          {a.askReceipt ? ' · Pedir comprobante' : ''}
+                        </div>
+                      )}
+
+                      {a.outcome && (
+                        <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 3 }}>
+                          Obs.: <strong>{a.outcome}</strong>
+                        </div>
+                      )}
+                    </>
                   )}
 
                   {canManageFinance && isPendingBank && (
